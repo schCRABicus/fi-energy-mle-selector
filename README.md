@@ -36,11 +36,12 @@ $$\mathcal{L}_{\text{NLL}}(\theta) = \frac{1}{N} \sum_{t=1}^{N} \left( \frac{\bi
 │       │   │   └── data/     # Committed 1-day Parquet snapshots for offline runs
 │       │   └── energy_charts/# Energy-Charts client and Nord Pool spot-price fetcher
 │       │       └── data/     # Committed 1-day Parquet snapshots for offline runs
-│       ├── features/         # Phase 2 feature engineering (models/simulator planned)
+│       ├── features/         # Phase 2 feature engineering (catalog, groups, 24-feature dataset)
+│       ├── training/         # Phase 3 chronological splits + training-only scaling
 │       ├── profiles/         # Standard Finnish household hourly load profiles
 │       └── contracts/        # Retail offer domain model + sahkonhinta.fi adapter
 ├── tests/            # Offline unit tests and live API integration tests
-├── scripts/          # Reproducible pipelines (Phase 1 pull/refresh, Phase 2 features, dataset & offers)
+├── scripts/          # Reproducible pipelines (Phase 1 pull/refresh, Phase 2 features, dataset, split plan, offers)
 ├── configs/          # Retail offer catalog
 ├── data/             # Hourly datasets, feature tables, and manifests (git-ignored)
 ├── pyproject.toml    # Project metadata, dependencies, packaging, pytest configuration
@@ -327,6 +328,50 @@ The builder uses a strict complete-case policy: any row with a null, NaN, or inf
 - `target_is_next_hour` — the target array equals the spot price shifted one hour, with a null in the final row.
 
 The Parquet file also carries the feature list, target definition, and check results as `fi_energy.*` schema metadata; `manifest.json` adds per-feature null counts, min/mean/max, and the complete-case policy.
+
+#### Chronological split (walk-forward + holdout)
+
+[`src/fi_energy/training/splits.py`](src/fi_energy/training/splits.py) defines the Phase 3 model-selection split. The target is the next hour's spot price, so adjacent rows are near duplicates; a random or season-stratified split would leak and inflate accuracy. The plan is therefore blocked in time:
+
+| Window | UTC range | Months | Purpose |
+| --- | --- | ---: | --- |
+| Development | 2023-12-01 → 2025-12-01 | 24 | expanding-window walk-forward folds and final fitting |
+| Holdout | 2025-12-01 → 2026-12-01 | 12 | single-shot backtest, including December–February |
+
+The development window is cut into 12 one-month folds. Fold *k* trains on everything from 2023-12-01 up to its validation month and validates that month, so the training prefix grows from 12 to 23 months and every calendar month from December 2024 through November 2025 is validated exactly once. Model selection sees a full seasonal cycle and a mean ± standard deviation across folds, instead of tuning early stopping on one winter block. The holdout is the most recent 12 months, spans all four seasons, and is never used for fitting, scaling, or early stopping; the Phase 4 annual-cost comparison is therefore a genuine 12-month backtest.
+
+`assign_splits` labels every row with a role and, for validation rows, a fold:
+
+- `train_only` — development rows before the first validation block (8,719 rows). Training data for every fold.
+- `validation` — the 12 validation months (8,680 rows). Each belongs to exactly one fold and is also training data for later folds, so fold *k* trains on `train_only` plus `validation` rows whose `split_fold` is below *k*.
+- `test` — the 12-month holdout (8,604 rows, 98.2% of its hours).
+- `excluded` — the 44-hour November 2023 stub before the plan starts.
+
+`scripts/build_splits.py` materialises the plan:
+
+```text
+data/3y/splits/
+├── hourly_split_assignments.parquet  # timestamp_utc + split_role + split_fold
+├── hourly_split_assignments.csv      # optional CSV copy (--csv)
+├── train.parquet                     # 24-month development rows with all features
+├── test.parquet                      # 12-month holdout rows with all features
+└── split_plan.json                   # spec, fold windows, counts, coverage, checks
+```
+
+```bash
+uv run python scripts/build_splits.py
+uv run python scripts/build_splits.py --csv
+uv run python scripts/build_splits.py --input data/3y/dataset/hourly_dataset.parquet \
+    --output data/3y/splits/hourly_split_assignments.parquet
+```
+
+The plan is declared by `DEFAULT_SPLIT` (a frozen `TimeSplitSpec`) and rebuilt deterministically from the same dataset. Construction rejects non-month-aligned or out-of-order windows and windows that cannot tile exactly; for example, `validation_months=2` produces six two-month folds, while a 12-month remainder and five-month blocks are rejected.
+
+`train.parquet` (17,399 × 28) holds the 24-month development window — `train_only` plus `validation` rows — with every dataset column plus `split_role` and `split_fold`; filter `split_fold` to reproduce the 12 walk-forward folds during model selection, and train the final model on the whole file. `test.parquet` (8,604 × 28) is the untouched 12-month holdout. The 44-hour November 2023 stub is in neither file, and the two files never overlap. `hourly_split_assignments.parquet` remains the thin three-column index over the full dataset.
+
+`fold_tables(table, k)` returns one fold's `(training, validation)` tables by half-open UTC windows, and `development_table` / `holdout_table` return the two outermost windows. `FeatureScaler.fit(table, FEATURE_COLUMNS)` estimates one `ColumnStatistics(column, mean, stddev)` per feature, keyed by column name, and returns a frozen, serialisable scaler; `scaler.standardize(table)` replays `(x − mean) / scale` on those columns and leaves the timestamp and target untouched. Fit it on each fold's training rows and standardise that fold's validation rows, then fit once more on the full development window for the holdout model. `scale` is the population standard deviation (`ddof=0`), or 1 for a zero-variance column, which then becomes all zeros.
+
+The 14 plan checks recorded in `split_plan.json` confirm that every row is assigned, roles match their windows, fold assignments are consistent, folds tile the development window without gaps or overlap, training ends before validation, every fold has validation rows, the development window covers 24 months, the holdout covers all 12 calendar months, the holdout is 12 months long, `train.parquet` matches the development row count, `test.parquet` matches the holdout row count, train precedes test, the two tables cover every planned row, and every validation fold appears in train.
 
 #### Household load profiles
 

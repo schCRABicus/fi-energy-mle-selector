@@ -20,7 +20,7 @@
 - [x] Create two standard Finnish hourly load profiles (`hourly_kwh`): a 2,500 kWh/yr apartment and an 18,000 kWh/yr electrically heated detached house.
 
 ## Phase 3: Model Training & Feature Ablation Study
-- [ ] Implement a chronological split (Years 1–2 for training, first 2 months of Year 3 for validation/early stopping, remaining 10–12 months for held-out testing) and fit `StandardScaler` strictly on training data.
+- [x] Implement a season-balanced chronological split: a 24-month development window (2023-12 → 2025-11) with 12 expanding-window monthly walk-forward folds for model selection, and the most recent 12 months (2025-12 → 2026-11) held out; fit `FeatureScaler` per fold on training rows only.
 - [ ] Implement the baseline deterministic MLP (`nn.MSELoss()`) in PyTorch.
 - [ ] Implement `HeteroscedasticPriceNet` in PyTorch with dual outputs ($\mu_\theta(x)$ and $\sigma_\theta^2(x) = \text{Softplus}(\cdot) + 10^{-4}$) and the custom `gaussian_nll_loss` function.
 - [ ] Add weight decay (`1e-4`) and dropout (`0.1`) to prevent variance head ($\sigma_\theta^2$) overfitting across the 24 features.
