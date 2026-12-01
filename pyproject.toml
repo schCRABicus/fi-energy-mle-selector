@@ -8,6 +8,7 @@ dependencies = [
     "pyarrow>=26.0.1",
     "python-dotenv>=1.2.4",
     "tenacity>=9.2.1",
+    "torch>=2.15.0",
 ]
 
 [build-system]

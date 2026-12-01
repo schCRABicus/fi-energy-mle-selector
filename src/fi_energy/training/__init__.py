@@ -1,5 +1,13 @@
-"""Phase 3 training utilities: chronological splits and training-only scaling."""
+"""Phase 3 training utilities: chronological splits, scaling, and baselines."""
 
+from fi_energy.training.mlp import (
+    BaselineMLP,
+    BaselineModel,
+    MLPConfig,
+    RegressionMetrics,
+    TrainingHistory,
+    fit_baseline_mlp,
+)
 from fi_energy.training.scaling import (
     ColumnStatistics,
     FeatureScaler,
@@ -30,13 +38,19 @@ __all__ = [
     "TEST",
     "TRAIN_ONLY",
     "VALIDATION",
+    "BaselineMLP",
+    "BaselineModel",
     "ColumnStatistics",
     "FeatureScaler",
+    "MLPConfig",
+    "RegressionMetrics",
     "SplitFold",
     "TimeSplitSpec",
+    "TrainingHistory",
     "assign_splits",
     "build_folds",
     "development_table",
+    "fit_baseline_mlp",
     "fold_tables",
     "holdout_table",
     "select_window",

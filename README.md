@@ -37,11 +37,11 @@ $$\mathcal{L}_{\text{NLL}}(\theta) = \frac{1}{N} \sum_{t=1}^{N} \left( \frac{\bi
 │       │   └── energy_charts/# Energy-Charts client and Nord Pool spot-price fetcher
 │       │       └── data/     # Committed 1-day Parquet snapshots for offline runs
 │       ├── features/         # Phase 2 feature engineering (catalog, groups, 24-feature dataset)
-│       ├── training/         # Phase 3 chronological splits + training-only scaling
+│       ├── training/         # Phase 3 splits, training-only scaling, and the MLP baseline
 │       ├── profiles/         # Standard Finnish household hourly load profiles
 │       └── contracts/        # Retail offer domain model + sahkonhinta.fi adapter
 ├── tests/            # Offline unit tests and live API integration tests
-├── scripts/          # Reproducible pipelines (Phase 1 pull/refresh, Phase 2 features, dataset, split plan, offers)
+├── scripts/          # Reproducible pipelines (Phase 1 data, Phase 2 features/dataset/splits, baseline training, offers)
 ├── configs/          # Retail offer catalog
 ├── data/             # Hourly datasets, feature tables, and manifests (git-ignored)
 ├── pyproject.toml    # Project metadata, dependencies, packaging, pytest configuration
@@ -372,6 +372,28 @@ The plan is declared by `DEFAULT_SPLIT` (a frozen `TimeSplitSpec`) and rebuilt d
 `fold_tables(table, k)` returns one fold's `(training, validation)` tables by half-open UTC windows, and `development_table` / `holdout_table` return the two outermost windows. `FeatureScaler.fit(table, FEATURE_COLUMNS)` estimates one `ColumnStatistics(column, mean, stddev)` per feature, keyed by column name, and returns a frozen, serialisable scaler; `scaler.standardize(table)` replays `(x − mean) / scale` on those columns and leaves the timestamp and target untouched. Fit it on each fold's training rows and standardise that fold's validation rows, then fit once more on the full development window for the holdout model. `scale` is the population standard deviation (`ddof=0`), or 1 for a zero-variance column, which then becomes all zeros.
 
 The 14 plan checks recorded in `split_plan.json` confirm that every row is assigned, roles match their windows, fold assignments are consistent, folds tile the development window without gaps or overlap, training ends before validation, every fold has validation rows, the development window covers 24 months, the holdout covers all 12 calendar months, the holdout is 12 months long, `train.parquet` matches the development row count, `test.parquet` matches the holdout row count, train precedes test, the two tables cover every planned row, and every validation fold appears in train.
+
+#### Baseline MLP (PyTorch)
+
+The baseline lives in [`src/fi_energy/training/mlp/`](src/fi_energy/training/mlp/), split by concern: `config.py` defines `MLPConfig`, `network.py` defines `BaselineMLP`, `dto.py` holds the result objects, `tensors.py` converts pyarrow tables, and `trainer.py` implements the training algorithm. It is a fully connected ReLU network (default 64 → 32 → 1) trained with `nn.MSELoss()` and Adam. `fit_baseline_mlp(training, validation, config=...)` fits a `FeatureScaler` on the training rows only, standardises both tables with those frozen statistics, and trains on the training rows while the validation month drives early stopping; the weights from the best validation epoch are restored. The target stays in c/kWh, so `BaselineModel.evaluate` reports RMSE and MAE directly.
+
+Determinism comes from four choices: CPU-only execution, seeded weight initialisation, a seeded per-epoch shuffle order, and `torch.use_deterministic_algorithms(True)` while the network trains. Two calls with the same tables and `MLPConfig` therefore produce identical weights and losses. The config carries the hidden widths, learning rate, batch size, epoch cap, patience, `min_delta`, weight decay, and seed.
+
+`scripts/train_baseline.py` walks the 12 folds, seeding fold *k* with `--seed + k`, and writes per-fold metrics:
+
+```text
+data/3y/models/
+└── baseline_mlp_metrics.json  # fold windows, metrics, scaler statistics, summary, checks
+```
+
+```bash
+uv run python scripts/train_baseline.py
+uv run python scripts/train_baseline.py --folds 1-3 --hidden 32 --epochs 100
+```
+
+Each fold records its training and validation windows, epochs run, best epoch, validation MSE, RMSE, MAE, the fitted `FeatureScaler` statistics, and the RMSE of a constant "training-mean" predictor. The summary reports mean ± standard deviation across folds plus a validation-row-weighted RMSE. Folds come from `fold_tables`, so the holdout is never read. On the current dataset the baseline reaches **2.97 ± 0.90 c/kWh** validation RMSE (3.10 c/kWh weighted) and beats the constant predictor in all 12 folds; these numbers are the reference point for the heteroscedastic model and the feature-ablation study.
+
+See [`src/fi_energy/training/README.md`](src/fi_energy/training/README.md) for the glossary (fold, RMSE, fit, and the rest), fold diagram, module map, and a step-by-step description of the training algorithm.
 
 #### Household load profiles
 
