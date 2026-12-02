@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import pyarrow as pa
@@ -19,9 +20,12 @@ import torch
 from fi_energy.training.mlp.config import MLPConfig
 from fi_energy.training.mlp.network import BaselineMLP
 from fi_energy.training.mlp.tensors import feature_matrix, target_vector
-from fi_energy.training.scaling import FeatureScaler
+from fi_energy.training.scaling import ColumnStatistics, FeatureScaler
 
 __all__ = ["BaselineModel", "RegressionMetrics", "TrainingHistory"]
+
+_CHECKPOINT_FORMAT = "fi_energy.baseline_mlp"
+_CHECKPOINT_VERSION = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,3 +164,138 @@ class BaselineModel:
             "train_rows": self.train_rows,
             "validation_rows": self.validation_rows,
         }
+
+    def save(self, path: str | Path) -> Path:
+        """
+        Writes a self-contained checkpoint and returns its path.
+
+        The payload holds the network's ``state_dict`` plus everything needed
+        to rebuild the model: configuration, scaler statistics, feature and
+        target names, row counts, and the training history. Reloading requires
+        no training data.
+
+        The write is atomic: tensors go to a sibling ``.tmp`` file that
+        replaces ``path`` only after ``torch.save`` succeeds.
+
+        Checkpoints are trusted local artifacts. ``BaselineModel.load`` uses
+        ``torch.load(weights_only=True)``, which refuses arbitrary pickled
+        objects, but a checkpoint produced by an untrusted party should still
+        not be loaded.
+        """
+        destination = Path(path).expanduser()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary = destination.with_name(f"{destination.name}.tmp")
+        payload = {
+            "format": _CHECKPOINT_FORMAT,
+            "version": _CHECKPOINT_VERSION,
+            "torch_version": str(torch.__version__),
+            "state_dict": self.model.state_dict(),
+            "config": self.config.to_dict(),
+            "scaler": self.scaler.to_dict(),
+            "history": self.history.to_dict(),
+            "feature_columns": list(self.feature_columns),
+            "target_column": self.target_column,
+            "train_rows": self.train_rows,
+            "validation_rows": self.validation_rows,
+        }
+        try:
+            torch.save(payload, temporary)
+            temporary.replace(destination)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+        return destination
+
+    @classmethod
+    def load(cls, path: str | Path) -> BaselineModel:
+        """
+        Rebuilds a fitted model from a checkpoint written by :meth:`save`.
+
+        Raises:
+            FileNotFoundError: If ``path`` does not exist.
+            ValueError: If the payload has an unknown format or version, is
+                missing required fields, or its tensors do not match the
+                checkpointed configuration.
+        """
+        source = Path(path).expanduser()
+        if not source.is_file():
+            raise FileNotFoundError(f"Checkpoint not found: {source}")
+        payload = torch.load(source, map_location="cpu", weights_only=True)
+        if not isinstance(payload, dict):
+            raise ValueError("Checkpoint is not a mapping.")
+        if payload.get("format") != _CHECKPOINT_FORMAT:
+            raise ValueError(
+                "Checkpoint format is not "
+                f"{_CHECKPOINT_FORMAT!r}: {payload.get('format')!r}."
+            )
+        if payload.get("version") != _CHECKPOINT_VERSION:
+            raise ValueError(
+                f"Unsupported checkpoint version {payload.get('version')!r}; "
+                f"expected {_CHECKPOINT_VERSION}."
+            )
+        feature_columns = tuple(payload.get("feature_columns", ()))
+        if not feature_columns or not all(
+            isinstance(name, str) and name for name in feature_columns
+        ):
+            raise ValueError("Checkpoint has no usable feature_columns.")
+        scaler_payload = payload.get("scaler")
+        if not isinstance(scaler_payload, dict):
+            raise ValueError("Checkpoint has no scaler statistics.")
+        missing = [
+            name for name in feature_columns if name not in scaler_payload
+        ]
+        if missing:
+            raise ValueError(
+                "Checkpoint scaler is missing column(s): " + ", ".join(missing)
+            )
+        scaler = FeatureScaler(
+            tuple(
+                ColumnStatistics(
+                    column=name,
+                    mean=float(scaler_payload[name]["mean"]),
+                    stddev=float(scaler_payload[name]["stddev"]),
+                )
+                for name in feature_columns
+            )
+        )
+        config_payload = payload.get("config")
+        if not isinstance(config_payload, dict):
+            raise ValueError("Checkpoint has no configuration.")
+        config = MLPConfig(
+            **{
+                **config_payload,
+                "hidden_sizes": tuple(config_payload["hidden_sizes"]),
+            }
+        )
+        history_payload = payload.get("history")
+        if not isinstance(history_payload, dict):
+            raise ValueError("Checkpoint has no training history.")
+        history = TrainingHistory(
+            train_losses=tuple(history_payload["train_losses"]),
+            validation_losses=tuple(history_payload["validation_losses"]),
+            best_epoch=int(history_payload["best_epoch"]),
+            best_validation_loss=float(
+                history_payload["best_validation_loss"]
+            ),
+        )
+        state_dict = payload.get("state_dict")
+        if not isinstance(state_dict, dict):
+            raise ValueError("Checkpoint has no state_dict.")
+        model = BaselineMLP(len(feature_columns), config.hidden_sizes)
+        try:
+            model.load_state_dict(state_dict)
+        except RuntimeError as exc:
+            raise ValueError(
+                "Checkpoint state_dict does not match the checkpointed "
+                "configuration."
+            ) from exc
+        return cls(
+            model=model,
+            scaler=scaler,
+            config=config,
+            history=history,
+            feature_columns=feature_columns,
+            target_column=str(payload.get("target_column", "")),
+            train_rows=int(payload.get("train_rows", 0)),
+            validation_rows=int(payload.get("validation_rows", 0)),
+        )

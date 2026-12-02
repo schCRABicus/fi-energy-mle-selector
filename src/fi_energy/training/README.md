@@ -22,7 +22,7 @@ algorithm, the metrics, and how to reproduce the results.
 | `scaling.py` | `ColumnStatistics`, `FeatureScaler` — training-only standardisation |
 | `mlp/config.py` | `MLPConfig` — hyperparameters and their validation |
 | `mlp/network.py` | `BaselineMLP` — the network definition |
-| `mlp/dto.py` | `TrainingHistory`, `RegressionMetrics`, `BaselineModel` — result objects |
+| `mlp/dto.py` | `TrainingHistory`, `RegressionMetrics`, `BaselineModel` — result objects, plus `BaselineModel.save` / `load` |
 | `mlp/tensors.py` | pyarrow Table → PyTorch tensor conversion and finiteness checks |
 | `mlp/trainer.py` | `fit_baseline_mlp` — the training algorithm and early stopping |
 | `mlp/__init__.py` | Public baseline exports |
@@ -84,6 +84,7 @@ them would make the hierarchy ambiguous.
 | Term | Meaning in this project |
 | --- | --- |
 | **Fit** | Estimate a model's parameters from data. `fit_baseline_mlp` means "train the baseline MLP": learn its weights, and the scaler's statistics, from the training rows. |
+| **Checkpoint** | A `.pt` file holding a fitted model's weights plus the scaler, feature list, configuration, and history — enough to reload and predict without training again. |
 | **Baseline** | A deliberately simple reference model. It gives later models a floor to beat; here, a small learned MLP trained with MSE. |
 | **Naive baseline** | A non-learned predictor, such as "always predict the training mean". The script computes one per fold as a sanity floor; it is not the same object as the baseline MLP. |
 | **MLP** | Multi-layer perceptron: stacked fully connected (`Linear`) layers with nonlinear activations. |
@@ -91,11 +92,13 @@ them would make the hierarchy ambiguous.
 | **Epoch** | One complete pass over the training rows. |
 | **Mini-batch** | A subset of rows used for one gradient step (default 256). |
 | **Step** | One forward pass, loss computation, backward pass, and optimizer update. |
+| **Iteration** | Deliberately avoided as a count unit: PyTorch usually means one optimizer update, while scikit-learn's `MLPRegressor(max_iter=...)` counts full passes. This project says *step* for the update and *epoch* for the pass. |
 | **Loss** | The scalar minimised during training. The baseline uses mean squared error. |
 | **Adam** | The gradient-descent optimizer used here. |
 | **Learning rate** | Adam's step size (default `1e-3`). |
 | **Weight decay** | L2 regularisation strength; `0` in the baseline. |
 | **Hyperparameter** | A setting chosen before training (layer widths, learning rate, patience), not learned from data. |
+| **Hyperparameter tuning (sweep)** | Fitting every combination in a grid and ranking the configurations by validation score. `scripts/tune_baseline_hyperparameters.py` does this; it orchestrates many training runs rather than training one model. |
 | **Seed** | The integer that fixes random weight initialisation and shuffle order. |
 | **Deterministic** | Same data, configuration, and seed produce the same weights and losses. |
 | **Early stopping** | Stop training when the validation loss has not improved for `patience` epochs. |
@@ -354,6 +357,23 @@ uv run python scripts/train_baseline.py --folds 1-3 --hidden 32 --epochs 100
 uv run python scripts/train_baseline.py --folds 1,6,12 --seed 7
 ```
 
+Save the best-epoch weights of every fold:
+
+```bash
+uv run python scripts/train_baseline.py \
+    --checkpoint-dir data/3y/models/checkpoints
+```
+
+Rank configurations by mean validation RMSE:
+
+```bash
+uv run python scripts/tune_baseline_hyperparameters.py --folds 1-3
+uv run python scripts/tune_baseline_hyperparameters.py \
+    --hidden-grid "16,8;32,16;64,32;128,64" \
+    --learning-rate-grid "0.001;0.0005" \
+    --batch-size-grid "128;256"
+```
+
 Programmatic use:
 
 ```python
@@ -396,15 +416,68 @@ fitted.model.network[0].bias     # first Linear layer's bias
 fitted.model.network[-1].weight  # output layer (… → 1)
 ```
 
-The script writes only `baseline_mlp_metrics.json` — configuration, history,
-scaler statistics, and metrics. It does **not** persist tensors, so the fold
-models are discarded when the process exits. A checkpoint would need to store
-the `state_dict` together with the scaler and feature list; `*.pt` is already
-gitignored for that purpose, but no checkpoint writer or loader exists yet.
+The metrics JSON holds configuration, history, scaler statistics, and metrics.
+To persist the tensors themselves, save a checkpoint:
+
+```python
+from fi_energy.training import BaselineModel
+
+path = fitted.save("data/3y/models/checkpoints/fold_01.pt")
+restored = BaselineModel.load(path)
+assert torch.equal(fitted.predict(table), restored.predict(table))
+```
+
+`save` writes a `.pt` payload containing the `state_dict`, `MLPConfig`, scaler
+statistics, feature and target names, row counts, and `TrainingHistory`; the
+write is atomic. `load` rebuilds the network from that metadata and calls
+`load_state_dict` — no training table is needed. `torch.load` runs with
+`weights_only=True`, but checkpoints are still trusted artifacts: do not load
+one from an untrusted party. `*.pt` is gitignored.
+
+`scripts/train_baseline.py --checkpoint-dir DIR` writes one best-epoch
+checkpoint per selected fold as `DIR/fold_XX.pt` and records its path under
+`checkpoint` in the fold's JSON. Without the flag, the metrics JSON is the
+only output and the weights are discarded on exit.
 
 The target model for this project — the heteroscedastic network with a mean
 head, a variance head, and Gaussian NLL — is **not implemented yet**. Only the
 deterministic point-forecast baseline exists.
+
+---
+
+## Hyperparameter tuning
+
+`scripts/tune_baseline_hyperparameters.py` fits the Cartesian product of a
+small grid over
+the selected folds, aggregates validation RMSE and MAE, and ranks the
+configurations by **mean validation RMSE** (lower is better; weighted RMSE
+breaks ties). The default grid is `16,8;32,16;64,32;128,64` for hidden widths
+with one learning rate (`0.001`), batch size (`256`), and weight decay (`0`),
+so a default run compares capacity only. Each grid accepts semicolon-separated
+values; hidden widths use commas inside one candidate:
+
+```bash
+uv run python scripts/tune_baseline_hyperparameters.py
+uv run python scripts/tune_baseline_hyperparameters.py --folds 1-3 \
+    --hidden-grid "2,2;16,8;32,16;64,32;128,64" \
+    --learning-rate-grid "0.001;0.0005" \
+    --batch-size-grid "128;256" \
+    --weight-decay-grid "0;0.0001"
+```
+
+The output `data/3y/models/baseline_tuning.json` records the source, split,
+search space, fixed settings, every candidate's per-fold results, and the
+ranked summaries with `best` repeated at the top level. Seed policy matches
+the training script: fold *k* uses base seed + *k*. The sweep reads only the
+development folds through `fold_tables`, never the holdout.
+
+Selecting widths on the validation folds and then refitting is sound; tuning
+them on the holdout would not be. On the current dataset the default 12-fold
+tuning run ranks `128,64` first at **2.84 ± 0.75 c/kWh**, ahead of the shipped
+`64,32` default at 2.97 ± 0.90 and far ahead of a `2,2` bottleneck (about 5.1
+c/kWh on fold 1), which underfits by collapsing 24 features into two units.
+These are selection numbers measured on the validation folds, not holdout
+estimates: the chosen width must still be confirmed once on the holdout.
 
 ---
 

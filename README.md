@@ -383,15 +383,22 @@ Determinism comes from four choices: CPU-only execution, seeded weight initialis
 
 ```text
 data/3y/models/
-└── baseline_mlp_metrics.json  # fold windows, metrics, scaler statistics, summary, checks
+├── baseline_mlp_metrics.json  # fold windows, metrics, scaler statistics, summary, checks
+├── baseline_tuning.json       # ranked hyperparameter comparison
+└── checkpoints/               # optional, with --checkpoint-dir
+    └── fold_01.pt             # best-epoch weights + scaler + config + history
 ```
 
 ```bash
 uv run python scripts/train_baseline.py
 uv run python scripts/train_baseline.py --folds 1-3 --hidden 32 --epochs 100
+uv run python scripts/train_baseline.py --checkpoint-dir data/3y/models/checkpoints
+uv run python scripts/tune_baseline_hyperparameters.py --folds 1-3
 ```
 
-Each fold records its training and validation windows, epochs run, best epoch, validation MSE, RMSE, MAE, the fitted `FeatureScaler` statistics, and the RMSE of a constant "training-mean" predictor. The summary reports mean ± standard deviation across folds plus a validation-row-weighted RMSE. Folds come from `fold_tables`, so the holdout is never read. On the current dataset the baseline reaches **2.97 ± 0.90 c/kWh** validation RMSE (3.10 c/kWh weighted) and beats the constant predictor in all 12 folds; these numbers are the reference point for the heteroscedastic model and the feature-ablation study.
+Checkpoints are plain `BaselineModel.save` / `BaselineModel.load` round trips: the payload carries the `state_dict` plus the scaler and feature list, so a fold model can be restored without retraining. `scripts/tune_baseline_hyperparameters.py` fits a grid of hidden widths, learning rates, batch sizes, and weight decays across the folds and ranks them by mean validation RMSE; the default grid compares capacity (`16,8`, `32,16`, `64,32`, `128,64`) at the training script's defaults.
+
+Each fold records its training and validation windows, epochs run, best epoch, validation MSE, RMSE, MAE, the fitted `FeatureScaler` statistics, and the RMSE of a constant "training-mean" predictor. The summary reports mean ± standard deviation across folds plus a validation-row-weighted RMSE. Folds come from `fold_tables`, so the holdout is never read. On the current dataset the baseline reaches **2.97 ± 0.90 c/kWh** validation RMSE (3.10 c/kWh weighted) and beats the constant predictor in all 12 folds; these numbers are the reference point for the heteroscedastic model and the feature-ablation study. A default grid sweep run with `scripts/tune_baseline_hyperparameters.py` ranks `128,64` at **2.84 ± 0.75 c/kWh** on the same validation folds, ahead of the shipped `64,32` default; that is a selection result on the validation folds, not a holdout estimate, and the chosen width should be confirmed once on the holdout before being treated as final.
 
 See [`src/fi_energy/training/README.md`](src/fi_energy/training/README.md) for the glossary (fold, RMSE, fit, and the rest), fold diagram, module map, and a step-by-step description of the training algorithm.
 

@@ -10,6 +10,7 @@ import torch
 
 from fi_energy.training import (
     BaselineMLP,
+    BaselineModel,
     MLPConfig,
     fit_baseline_mlp,
 )
@@ -310,6 +311,52 @@ def test_predict_rejects_tables_missing_a_fitted_column():
         fitted.predict(train.select(["a"]))
     with pytest.raises(ValueError, match="missing"):
         fitted.evaluate(train.select(["a", "b"]))
+
+
+def test_checkpoint_round_trip_preserves_the_fitted_model(tmp_path):
+    a_values, b_values, targets = linear_data(50)
+    train = regression_table(a_values[:40], b_values[:40], targets[:40])
+    validation = regression_table(a_values[40:], b_values[40:], targets[40:])
+    fitted = fit_baseline_mlp(
+        train,
+        validation,
+        config=small_config(max_epochs=5),
+        feature_columns=("a", "b"),
+        target_column=TARGET,
+    )
+
+    path = fitted.save(tmp_path / "nested" / "fold_01.pt")
+
+    assert path.is_file()
+    restored = BaselineModel.load(path)
+    assert restored.config == fitted.config
+    assert restored.scaler == fitted.scaler
+    assert restored.history == fitted.history
+    assert restored.feature_columns == ("a", "b")
+    assert restored.target_column == TARGET
+    assert restored.train_rows == 40
+    assert restored.validation_rows == 10
+    assert torch.equal(
+        fitted.predict(validation), restored.predict(validation)
+    )
+    assert restored.evaluate(validation) == fitted.evaluate(validation)
+
+
+def test_load_rejects_missing_or_foreign_checkpoints(tmp_path):
+    with pytest.raises(FileNotFoundError, match="Checkpoint not found"):
+        BaselineModel.load(tmp_path / "missing.pt")
+
+    foreign = tmp_path / "foreign.pt"
+    torch.save({"format": "something-else", "version": 1}, foreign)
+    with pytest.raises(ValueError, match="format"):
+        BaselineModel.load(foreign)
+
+    outdated = tmp_path / "outdated.pt"
+    torch.save(
+        {"format": "fi_energy.baseline_mlp", "version": 99}, outdated
+    )
+    with pytest.raises(ValueError, match="version"):
+        BaselineModel.load(outdated)
 
 
 def test_config_validation():

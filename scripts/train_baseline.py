@@ -62,6 +62,15 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--checkpoint-dir",
+        type=Path,
+        default=None,
+        help=(
+            "Directory for per-fold .pt checkpoints of the best-epoch "
+            "weights (default: metrics only)."
+        ),
+    )
+    parser.add_argument(
         "--folds",
         default="all",
         help='Folds to run: "all", "1,2,3", or "2-4" (default: all).',
@@ -117,6 +126,11 @@ def main() -> int:
     args = parse_args()
     input_path = args.input.expanduser().resolve()
     output_path = args.output.expanduser().resolve()
+    checkpoint_dir = (
+        args.checkpoint_dir.expanduser().resolve()
+        if args.checkpoint_dir is not None
+        else None
+    )
     if not input_path.is_file():
         raise SystemExit(f"Input table not found: {input_path}")
 
@@ -149,10 +163,18 @@ def main() -> int:
 
     generated_at = datetime.now(UTC)
     _print_header(input_path, config, selected)
+    if checkpoint_dir is not None:
+        checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        print(f"weights   {_display(checkpoint_dir)}", flush=True)
     records: list[dict[str, Any]] = []
     for index in selected:
         fold = folds[index - 1]
         fold_config = replace(config, seed=config.seed + index)
+        checkpoint_path = (
+            checkpoint_dir / f"fold_{index:02d}.pt"
+            if checkpoint_dir is not None
+            else None
+        )
         try:
             training, validation = fold_tables(dataset, index)
             fitted = fit_baseline_mlp(
@@ -173,7 +195,10 @@ def main() -> int:
                 <= fitted.history.best_epoch
                 <= fitted.history.epochs_run,
             }
-        except (TypeError, ValueError, RuntimeError) as exc:
+            if checkpoint_path is not None:
+                fitted.save(checkpoint_path)
+                checks["checkpoint_written"] = checkpoint_path.is_file()
+        except (OSError, TypeError, ValueError, RuntimeError) as exc:
             raise SystemExit(f"Fold {index} failed: {exc}") from exc
 
         constant_rmse = _constant_baseline_rmse(training, validation)
@@ -196,6 +221,11 @@ def main() -> int:
             "metrics": metrics.to_dict(),
             "constant_baseline_rmse": round(constant_rmse, 6),
             "scaler": fitted.scaler.to_dict(),
+            "checkpoint": (
+                _display(checkpoint_path)
+                if checkpoint_path is not None
+                else None
+            ),
             "checks": checks,
         }
         records.append(record)
@@ -223,6 +253,9 @@ def main() -> int:
         },
         "split": DEFAULT_SPLIT.to_dict(),
         "config": config.to_dict(),
+        "checkpoints": (
+            str(checkpoint_dir) if checkpoint_dir is not None else None
+        ),
         "seed_policy": "fold seed = base seed + fold index",
         "folds": records,
         "summary": summary,
