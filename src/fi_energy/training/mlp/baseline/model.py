@@ -1,13 +1,16 @@
-"""The fitted baseline model.
+"""The fitted baseline estimator.
 
-``BaselineModel`` is the trained result: it bundles the trained network, the
-frozen scaler, the configuration, and the history, and exposes prediction,
-evaluation, and checkpoint methods so callers cannot apply the wrong
-preprocessing.
+``BaselineModel`` bundles a trained ``BaselineNeuralNetwork`` with the frozen scaler,
+feature names, configuration, history, and row counts. It is the public entry
+point: :meth:`BaselineModel.fit` owns the leakage boundary (scaler fitted on
+training rows only), and ``predict`` / ``evaluate`` / ``save`` / ``load`` keep
+preprocessing attached so callers cannot apply the wrong statistics.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -15,8 +18,10 @@ from typing import Any
 import pyarrow as pa
 import torch
 
+from fi_energy.features.dataset import FEATURE_COLUMNS, TARGET_COLUMN
+from fi_energy.training.mlp._validation import require_table
 from fi_energy.training.mlp.baseline.network import (
-    BaselineMLP,
+    BaselineNeuralNetwork,
     feature_matrix,
     target_vector,
 )
@@ -34,7 +39,7 @@ _CHECKPOINT_VERSION = 1
 class BaselineModel:
     """A fitted baseline: frozen scaler, trained network, and its provenance."""
 
-    model: BaselineMLP
+    neural_network: BaselineNeuralNetwork
     scaler: FeatureScaler
     config: MLPConfig
     history: TrainingHistory
@@ -49,20 +54,89 @@ class BaselineModel:
         )
         if scaler_columns != self.feature_columns:
             raise ValueError(
-                "The scaler columns must match the model's feature columns."
+                "The scaler columns must match the network's feature columns."
             )
-        if self.model.input_size != len(self.feature_columns):
+        if self.neural_network.input_size != len(self.feature_columns):
             raise ValueError(
-                "The model input size must match the feature columns."
+                "The network input size must match the feature columns."
             )
+
+    @classmethod
+    def fit(
+        cls,
+        training_table: pa.Table,
+        validation_table: pa.Table,
+        *,
+        config: MLPConfig | None = None,
+        feature_columns: tuple[str, ...] | list[str] = FEATURE_COLUMNS,
+        target_column: str = TARGET_COLUMN,
+    ) -> BaselineModel:
+        """
+        Fits the scaler on ``training_table`` and trains a new network on it.
+
+        Validation rows only supply the early-stopping signal; they never
+        enter the scaler's statistics or a gradient step. The training run is
+        seeded from ``config.seed`` and uses deterministic PyTorch algorithms
+        on CPU, so two calls with the same data and config produce identical
+        weights and losses.
+
+        Raises:
+            TypeError: If a table or ``config`` has the wrong type.
+            ValueError: If a table is empty, a column is missing, non-floating,
+                null-containing, or non-finite.
+            RuntimeError: If a loss becomes non-finite during training.
+        """
+        if config is None:
+            config = MLPConfig()
+        if not isinstance(config, MLPConfig):
+            raise TypeError(
+                f"config must be an MLPConfig, got {type(config).__name__}."
+            )
+        require_table(training_table, "training")
+        require_table(validation_table, "validation")
+
+        scaler = FeatureScaler.fit(training_table, feature_columns)
+        names = tuple(column.column for column in scaler.columns)
+        train_features = feature_matrix(
+            scaler.standardize(training_table), names
+        )
+        validation_features = feature_matrix(
+            scaler.standardize(validation_table), names
+        )
+        train_targets = target_vector(training_table, target_column)
+        validation_targets = target_vector(validation_table, target_column)
+
+        with _deterministic_training():
+            with torch.random.fork_rng(devices=[]):
+                torch.manual_seed(config.seed)
+                neural_network = BaselineNeuralNetwork(
+                    len(names), config.hidden_sizes
+                )
+                history = neural_network._train(
+                    train_features,
+                    train_targets,
+                    validation_features,
+                    validation_targets,
+                    config,
+                )
+        return cls(
+            neural_network=neural_network,
+            scaler=scaler,
+            config=config,
+            history=history,
+            feature_columns=names,
+            target_column=target_column,
+            train_rows=training_table.num_rows,
+            validation_rows=validation_table.num_rows,
+        )
 
     def predict(self, table: pa.Table) -> torch.Tensor:
         """Returns predictions for ``table`` in c/kWh, one per row."""
         scaled = self.scaler.standardize(table)
         features = feature_matrix(scaled, self.feature_columns)
-        self.model.eval()
+        self.neural_network.eval()
         with torch.no_grad():
-            return self.model(features).squeeze(1)
+            return self.neural_network(features).squeeze(1)
 
     def evaluate(self, table: pa.Table) -> RegressionMetrics:
         """Returns RMSE, MAE, and the means of predictions and targets."""
@@ -114,7 +188,7 @@ class BaselineModel:
             "format": _CHECKPOINT_FORMAT,
             "version": _CHECKPOINT_VERSION,
             "torch_version": str(torch.__version__),
-            "state_dict": self.model.state_dict(),
+            "state_dict": self.neural_network.state_dict(),
             "config": self.config.to_dict(),
             "scaler": self.scaler.to_dict(),
             "history": self.history.to_dict(),
@@ -206,16 +280,18 @@ class BaselineModel:
         state_dict = payload.get("state_dict")
         if not isinstance(state_dict, dict):
             raise ValueError("Checkpoint has no state_dict.")
-        model = BaselineMLP(len(feature_columns), config.hidden_sizes)
+        neural_network = BaselineNeuralNetwork(
+            len(feature_columns), config.hidden_sizes
+        )
         try:
-            model.load_state_dict(state_dict)
+            neural_network.load_state_dict(state_dict)
         except RuntimeError as exc:
             raise ValueError(
                 "Checkpoint state_dict does not match the checkpointed "
                 "configuration."
             ) from exc
         return cls(
-            model=model,
+            neural_network=neural_network,
             scaler=scaler,
             config=config,
             history=history,
@@ -224,3 +300,15 @@ class BaselineModel:
             train_rows=int(payload.get("train_rows", 0)),
             validation_rows=int(payload.get("validation_rows", 0)),
         )
+
+
+@contextmanager
+def _deterministic_training() -> Iterator[None]:
+    """Enables deterministic kernels for the duration of a training run."""
+    previous = torch.are_deterministic_algorithms_enabled()
+    torch.use_deterministic_algorithms(True)
+    try:
+        yield
+    finally:
+        torch.use_deterministic_algorithms(previous)
+

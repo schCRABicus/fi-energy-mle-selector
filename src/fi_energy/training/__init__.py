@@ -1,8 +1,8 @@
 """Phase 3 training utilities: chronological splits, scaling, and baselines."""
 
 from fi_energy.training.mlp import (
-    BaselineMLP,
     BaselineModel,
+    BaselineNeuralNetwork,
     MLPConfig,
     RegressionMetrics,
     TrainingHistory,
@@ -37,8 +37,8 @@ __all__ = [
     "TEST",
     "TRAIN_ONLY",
     "VALIDATION",
-    "BaselineMLP",
     "BaselineModel",
+    "BaselineNeuralNetwork",
     "ColumnStatistics",
     "FeatureScaler",
     "MLPConfig",

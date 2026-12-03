@@ -23,8 +23,8 @@ algorithm, the metrics, and how to reproduce the results.
 | `mlp/config.py` | `MLPConfig` — shared hyperparameters and their validation |
 | `mlp/dto.py` | `TrainingHistory`, `RegressionMetrics` — shared result records |
 | `mlp/_validation.py` | Shared argument validators (internal) |
-| `mlp/baseline/network.py` | The baseline network domain: `BaselineMLP` (with the `fit` classmethod), pyarrow → tensor conversion |
-| `mlp/baseline/model.py` | `BaselineModel` — fitted result with `predict`, `evaluate`, `save`, `load` |
+| `mlp/baseline/network.py` | The baseline network: `BaselineNeuralNetwork`, pyarrow → tensor conversion, and the optimisation loop |
+| `mlp/baseline/model.py` | `BaselineModel` — fitted estimator with `fit`, `predict`, `evaluate`, `save`, `load` |
 | `mlp/baseline/__init__.py` | Public baseline exports |
 | `mlp/__init__.py` | Re-exports the MLP family so `fi_energy.training` stays stable |
 
@@ -32,7 +32,7 @@ The package is re-exported from `fi_energy.training`, so callers normally
 import from the package root:
 
 ```python
-from fi_energy.training import BaselineMLP, MLPConfig, fold_tables
+from fi_energy.training import BaselineModel, MLPConfig, fold_tables
 ```
 
 ---
@@ -83,7 +83,7 @@ them would make the hierarchy ambiguous.
 
 | Term | Meaning in this project |
 | --- | --- |
-| **Fit** | Estimate a model's parameters from data. `BaselineMLP.fit` means "train the baseline MLP": learn its weights, and the scaler's statistics, from the training rows. |
+| **Fit** | Estimate a model's parameters from data. `BaselineModel.fit` means "train the baseline MLP": learn its weights, and the scaler's statistics, from the training rows. |
 | **Checkpoint** | A `.pt` file holding a fitted model's weights plus the scaler, feature list, configuration, and history — enough to reload and predict without training again. |
 | **Baseline** | A deliberately simple reference model. It gives later models a floor to beat; here, a small learned MLP trained with MSE. |
 | **Naive baseline** | A non-learned predictor, such as "always predict the training mean". The script computes one per fold as a sanity floor; it is not the same object as the baseline MLP. |
@@ -174,7 +174,7 @@ flowchart TD
     C --> E["FeatureScaler.fit<br/>training rows only"]
     E --> F["standardize(training)"]
     E --> G["standardize(validation)"]
-    F --> H["BaselineMLP<br/>24 → 64 → 32 → 1"]
+    F --> H["BaselineNeuralNetwork<br/>24 → 64 → 32 → 1"]
     G --> I["early stopping<br/>validation MSE"]
     H -->|"mini-batch MSE + Adam"| I
     I --> J["restore best-epoch weights"]
@@ -194,19 +194,18 @@ flowchart LR
     network["baseline/network.py"] --> config
     network --> validation
     network --> dto["dto.py"]
-    network --> scaling["../scaling.py"]
-    network -.->|lazy, avoids cycle| model["baseline/model.py"]
-    model --> network
+    model["baseline/model.py"] --> network
     model --> config
+    model --> validation
     model --> dto
-    model --> scaling
+    model --> scaling["../scaling.py"]
 ```
 
 ---
 
 ## Training algorithm
 
-`BaselineMLP.fit(training_table, validation_table, config=...)`:
+`BaselineModel.fit(training_table, validation_table, config=...)`:
 
 1. **Validate** both tables: non-empty pyarrow Tables, floating columns, no
    nulls, no NaN/inf.
@@ -214,7 +213,7 @@ flowchart LR
 3. **Standardise** the training and validation feature columns with that
    scaler. Leave the timestamp and target untouched.
 4. **Convert** the selected features and target to float32 tensors.
-5. **Seed** PyTorch (`config.seed`), build `BaselineMLP`, and create Adam.
+5. **Seed** PyTorch (`config.seed`), build `BaselineNeuralNetwork`, and create Adam.
 6. **Train** for up to `config.max_epochs` epochs:
    - Shuffle the training row order with a seeded generator.
    - For each mini-batch, compute `nn.MSELoss()`, backpropagate, and take an
@@ -234,16 +233,16 @@ X_train, y_train ← tensors(scaler.standardize(train))
 X_val,   y_val   ← tensors(scaler.standardize(validation))
 
 seed(seed)
-model     ← BaselineMLP(input=24, hidden=(64, 32))
-optimizer ← Adam(model.parameters(), lr, weight_decay)
+network   ← BaselineNeuralNetwork(input=24, hidden=(64, 32))
+optimizer ← Adam(network.parameters(), lr, weight_decay)
 best      ← ∞
 
 for epoch in 1..max_epochs:
     for batch in seeded_shuffle(X_train):
-        loss ← MSE(model(batch.x), batch.y)
+        loss ← MSE(network(batch.x), batch.y)
         loss.backward()
         optimizer.step()
-    val_loss ← MSE(model(X_val), y_val)
+    val_loss ← MSE(network(X_val), y_val)
     if val_loss < best − min_delta:
         best ← val_loss; save weights; stale ← 0
     else:
@@ -379,11 +378,11 @@ Programmatic use:
 ```python
 import pyarrow.parquet as pq
 
-from fi_energy.training import BaselineMLP, MLPConfig, fold_tables
+from fi_energy.training import BaselineModel, MLPConfig, fold_tables
 
 dataset = pq.read_table("data/3y/dataset/hourly_dataset.parquet")
 training, validation = fold_tables(dataset, 1)
-fitted = BaselineMLP.fit(training, validation, config=MLPConfig())
+fitted = BaselineModel.fit(training, validation, config=MLPConfig())
 metrics = fitted.evaluate(validation)
 
 print(metrics.rmse, metrics.mae)
@@ -406,14 +405,14 @@ The metrics JSON records:
 
 ## Model weights and persistence
 
-`BaselineMLP.fit` returns a `BaselineModel` that holds the trained network in
+`BaselineModel.fit` returns a `BaselineModel` that holds the trained network in
 memory. Weights and biases are ordinary PyTorch parameters:
 
 ```python
-fitted.model.state_dict()        # every parameter, keyed by name
-fitted.model.network[0].weight   # first Linear layer's weight
-fitted.model.network[0].bias     # first Linear layer's bias
-fitted.model.network[-1].weight  # output layer (… → 1)
+fitted.neural_network.state_dict()        # every parameter, keyed by name
+fitted.neural_network.network[0].weight   # first Linear layer's weight
+fitted.neural_network.network[0].bias     # first Linear layer's bias
+fitted.neural_network.network[-1].weight  # output layer (… → 1)
 ```
 
 The metrics JSON holds configuration, history, scaler statistics, and metrics.

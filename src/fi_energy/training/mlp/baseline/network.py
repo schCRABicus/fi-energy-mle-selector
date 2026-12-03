@@ -1,39 +1,30 @@
-"""The baseline network domain: definition, tensor conversion, and training.
+"""The baseline network: definition, tensor conversion, and optimisation.
 
-The network itself is :class:`BaselineMLP`, a fully connected ReLU regressor.
-The pyarrow-to-tensor helpers feed it, and :meth:`BaselineMLP.fit` owns the
-leakage boundary: it fits the scaler on the training table, standardises both
-tables with those frozen statistics, then runs the seeded optimisation loop and
-early-stops on the validation table. Nothing in this module reads a holdout
-table.
+``BaselineNeuralNetwork`` is a fully connected ReLU regressor over already-standardised
+float tensors. The pyarrow-to-tensor helpers convert a table into those
+tensors, and ``BaselineNeuralNetwork._train`` runs the seeded optimisation loop with
+early stopping. The table-level fitting recipe — fitting the scaler, enforcing
+the leakage boundary, and bundling the result — lives on
+:class:`~fi_energy.training.mlp.baseline.model.BaselineModel`.
 """
 
 from __future__ import annotations
 
 import copy
 import math
-from collections.abc import Iterator
-from contextlib import contextmanager
-from typing import TYPE_CHECKING
 
 import pyarrow as pa
 import torch
 from torch import nn
 
-from fi_energy.features.dataset import FEATURE_COLUMNS, TARGET_COLUMN
 from fi_energy.training.mlp._validation import (
     hidden_sizes as _hidden_sizes,
     positive_int,
-    require_table,
 )
 from fi_energy.training.mlp.config import DEFAULT_HIDDEN_SIZES, MLPConfig
 from fi_energy.training.mlp.dto import TrainingHistory
-from fi_energy.training.scaling import FeatureScaler
 
-if TYPE_CHECKING:
-    from fi_energy.training.mlp.baseline.model import BaselineModel
-
-__all__ = ["BaselineMLP", "feature_matrix", "target_vector"]
+__all__ = ["BaselineNeuralNetwork", "feature_matrix", "target_vector"]
 
 
 def feature_matrix(
@@ -72,7 +63,7 @@ def target_vector(table: pa.Table, column: str) -> torch.Tensor:
     return target.unsqueeze(1)
 
 
-class BaselineMLP(nn.Module):
+class BaselineNeuralNetwork(nn.Module):
     """A fully connected ReLU network with a single scalar output."""
 
     def __init__(
@@ -96,86 +87,11 @@ class BaselineMLP(nn.Module):
         """Returns one price prediction per row of a ``(rows, features)``."""
         if features.ndim != 2 or features.shape[1] != self.input_size:
             raise ValueError(
-                "BaselineMLP expects a (rows, "
+                "BaselineNeuralNetwork expects a (rows, "
                 f"{self.input_size}) tensor, got shape "
                 f"{tuple(features.shape)}."
             )
         return self.network(features)
-
-    @classmethod
-    def fit(
-        cls,
-        training_table: pa.Table,
-        validation_table: pa.Table,
-        *,
-        config: MLPConfig | None = None,
-        feature_columns: tuple[str, ...] | list[str] = FEATURE_COLUMNS,
-        target_column: str = TARGET_COLUMN,
-    ) -> BaselineModel:
-        """
-        Fits the scaler on ``training_table`` and trains a new network on it.
-
-        Validation rows only supply the early-stopping signal; they never
-        enter the scaler's statistics or a gradient step. The training run is
-        seeded from ``config.seed`` and uses deterministic PyTorch algorithms
-        on CPU, so two calls with the same data and config produce identical
-        weights and losses.
-
-        Returns:
-            A ``BaselineModel`` bundling the trained network with the scaler,
-            configuration, and training history.
-
-        Raises:
-            TypeError: If a table or ``config`` has the wrong type.
-            ValueError: If a table is empty, a column is missing, non-floating,
-                null-containing, or non-finite.
-            RuntimeError: If a loss becomes non-finite during training.
-        """
-        # Imported here because ``model`` wraps this network and its tensors,
-        # so a module-level import would form an import cycle.
-        from fi_energy.training.mlp.baseline.model import BaselineModel
-
-        if config is None:
-            config = MLPConfig()
-        if not isinstance(config, MLPConfig):
-            raise TypeError(
-                f"config must be an MLPConfig, got {type(config).__name__}."
-            )
-        require_table(training_table, "training")
-        require_table(validation_table, "validation")
-
-        scaler = FeatureScaler.fit(training_table, feature_columns)
-        names = tuple(column.column for column in scaler.columns)
-        train_features = feature_matrix(
-            scaler.standardize(training_table), names
-        )
-        validation_features = feature_matrix(
-            scaler.standardize(validation_table), names
-        )
-        train_targets = target_vector(training_table, target_column)
-        validation_targets = target_vector(validation_table, target_column)
-
-        with _deterministic_training():
-            with torch.random.fork_rng(devices=[]):
-                torch.manual_seed(config.seed)
-                model = cls(len(names), config.hidden_sizes)
-                history = model._train(
-                    train_features,
-                    train_targets,
-                    validation_features,
-                    validation_targets,
-                    config,
-                )
-        return BaselineModel(
-            model=model,
-            scaler=scaler,
-            config=config,
-            history=history,
-            feature_columns=names,
-            target_column=target_column,
-            train_rows=training_table.num_rows,
-            validation_rows=validation_table.num_rows,
-        )
 
     def _train(
         self,
@@ -185,6 +101,7 @@ class BaselineMLP(nn.Module):
         validation_targets: torch.Tensor,
         config: MLPConfig,
     ) -> TrainingHistory:
+        """Trains in place and returns the per-epoch loss history."""
         optimizer = torch.optim.Adam(
             self.parameters(),
             lr=config.learning_rate,
@@ -249,14 +166,3 @@ class BaselineMLP(nn.Module):
             best_epoch=best_epoch,
             best_validation_loss=best_loss,
         )
-
-
-@contextmanager
-def _deterministic_training() -> Iterator[None]:
-    """Enables deterministic kernels for the duration of a training run."""
-    previous = torch.are_deterministic_algorithms_enabled()
-    torch.use_deterministic_algorithms(True)
-    try:
-        yield
-    finally:
-        torch.use_deterministic_algorithms(previous)

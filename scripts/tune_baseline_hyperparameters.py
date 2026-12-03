@@ -21,7 +21,7 @@ from fi_energy.features import FEATURE_COLUMNS, TARGET_COLUMN
 from fi_energy.training import (
     DEFAULT_SPLIT,
     MLPConfig,
-    BaselineMLP,
+    BaselineModel,
     build_folds,
     fold_tables,
 )
@@ -159,7 +159,7 @@ def main() -> int:
             fold_config = replace(config, seed=config.seed + index)
             try:
                 training, validation = fold_tables(dataset, index)
-                fitted = BaselineMLP.fit(
+                fitted = BaselineModel.fit(
                     training,
                     validation,
                     config=fold_config,
