@@ -1,5 +1,14 @@
 """Feature engineering: derived model inputs from the aligned hourly dataset."""
 
+from fi_energy.features.ablation import (
+    BASIC_FEATURE_COLUMNS,
+    EXPANDED_LAG_HOURS,
+    FEATURE_TIERS,
+    FeatureTier,
+    augment_with_expanded_features,
+    complete_cases,
+    expanded_feature_names,
+)
 from fi_energy.features.build import build_feature_table, describe_features
 from fi_energy.features.catalog import DEFAULT_CATALOG, FeatureCatalog
 from fi_energy.features.dataset import (
@@ -23,8 +32,11 @@ from fi_energy.features.rolling import trailing_mean
 from fi_energy.features.spec import FeatureSpec
 
 __all__ = [
+    "BASIC_FEATURE_COLUMNS",
     "DEFAULT_CATALOG",
+    "EXPANDED_LAG_HOURS",
     "FEATURE_COLUMNS",
+    "FEATURE_TIERS",
     "RAW_FEATURE_COLUMNS",
     "SOURCE_TARGET_COLUMN",
     "TARGET_COLUMN",
@@ -33,12 +45,16 @@ __all__ = [
     "FeatureCatalog",
     "FeatureGroup",
     "FeatureSpec",
+    "FeatureTier",
     "InteractionFeatureGroup",
     "ThermalDemandFeatureGroup",
     "WindRatiosFeatureGroup",
+    "augment_with_expanded_features",
     "build_feature_table",
     "build_training_dataset",
+    "complete_cases",
     "describe_features",
+    "expanded_feature_names",
     "feature_statistics",
     "safe_ratio",
     "trailing_mean",

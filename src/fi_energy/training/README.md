@@ -8,8 +8,8 @@ It has three responsibilities:
    and an untouched 12-month holdout, then into monthly walk-forward folds.
 2. **Standardise** features with statistics fitted on training rows only.
 3. **Train and evaluate** the baseline MLP on every fold, and define, fit, and
-   evaluate the heteroscedastic network with Gaussian NLL that the next Phase 3
-   steps ablate.
+   evaluate the heteroscedastic network with Gaussian NLL. The feature
+   ablation compares three nested feature sets with that network.
 
 The split and scaler are described in the root [`README.md`](../../../README.md).
 This document explains the vocabulary, the module layout, the training
@@ -404,8 +404,9 @@ Checkpoints use `HeteroscedasticModel.save` / `load` with format
 baseline payload: `state_dict`, config, scaler, history, feature and target
 names, and row counts.
 
-Weight decay and dropout, the training script, and the 3-tier feature ablation
-follow in the next Phase 3 steps.
+Weight decay and dropout are implemented. `scripts/ablate_features.py` runs
+the 3-tier feature ablation with this estimator; a dedicated fold-level
+heteroscedastic training and checkpoint script remains.
 
 ---
 
@@ -566,8 +567,11 @@ head, a variance head, and Gaussian NLL — is fitted by
 `HeteroscedasticModel` in `mlp/heteroscedastic/model.py` (see above). It shares
 the save/load contract with `BaselineModel` but uses the format string
 `fi_energy.heteroscedastic_price_net`, so the two checkpoint kinds cannot be
-confused. It does not have a training script yet; `scripts/train_baseline.py`
-still trains only the deterministic baseline.
+confused. `scripts/ablate_features.py` fits it across the basic, domain, and
+expanded feature tiers and writes `data/3y/models/feature_ablation.json`; the
+root [`README.md`](../../../README.md) carries the complete per-fold,
+aggregate, and monthly result tables. A standalone fold-level heteroscedastic
+training script with checkpoints is still to come.
 
 ---
 
@@ -618,8 +622,8 @@ estimates: the chosen width must still be confirmed once on the holdout.
 - **Validation selects the stopping epoch.** This is model selection, and it
   is why the holdout exists. The holdout is not touched by this package.
 - **The baseline is intentionally plain.** No dropout, no weight decay, no
-  uncertainty head. Those belong to the heteroscedastic model and the ablation
-  study in the next Phase 3 steps.
+  uncertainty head. Those belong to the heteroscedastic model, which
+  `scripts/ablate_features.py` uses for the feature-comparison study.
 - **Determinism is CPU-scoped.** Bit-for-bit equality is expected on the same
   machine and PyTorch build; a different BLAS/oneDNN build can change the last
   bits even with deterministic algorithms enabled.

@@ -291,7 +291,7 @@ The interaction group multiplies `wind_penetration_ratio` by `heating_degree_hou
 
 The calendar group converts each UTC timestamp to `Europe/Helsinki` local time before extracting calendar parts, because Finnish demand and day-ahead prices follow local wall-clock time and public holidays are local calendar days. `sin_hour`/`cos_hour` encode hour of day on a 24-hour circle (midnight at angle zero), `sin_month`/`cos_month` encode month on a 12-month circle (January at angle zero), `is_weekend` flags Saturday and Sunday, and `is_fi_public_holiday` flags Finnish public holidays from the `holidays` package (`country="FI"`). All six are stored as `float32` 0/1 flags or sine/cosine values; the timezone and holiday country are recorded in the manifest and Parquet metadata.
 
-Feature groups live in `src/fi_energy/features/groups/`; the spec/group/catalog DSL and build helpers stay at the package root. A `FeatureSpec` carries per-feature metadata (name, inputs, description) and a concrete `FeatureGroup` declares its `name` plus a tuple of specs, implements `_compute(table)`, and inherits `compute()`, which validates the inputs, enforces an append-only nullable-`float32` output contract, and owns the group's diagnostics. Group membership is not duplicated on the spec; `FeatureCatalog` in `src/fi_energy/features/catalog.py` owns it. The catalog is an ordered, validated set of groups: it rejects duplicate group or feature names and rejects a group that consumes a feature produced later, so a group may consume features from any earlier group. `DEFAULT_CATALOG` lists the groups used by the default build, `catalog.compute(table)` applies them in order, and `catalog.subset(...)` selects groups for Phase 3's ablation tiers while re-checking dependencies. Adding a group means adding one module and one entry to `DEFAULT_CATALOG`.
+Feature groups live in `src/fi_energy/features/groups/`; the spec/group/catalog DSL and build helpers stay at the package root. A `FeatureSpec` carries per-feature metadata (name, inputs, description) and a concrete `FeatureGroup` declares its `name` plus a tuple of specs, implements `_compute(table)`, and inherits `compute()`, which validates the inputs, enforces an append-only nullable-`float32` output contract, and owns the group's diagnostics. Group membership is not duplicated on the spec; `FeatureCatalog` in `src/fi_energy/features/catalog.py` owns it. The catalog is an ordered, validated set of groups: it rejects duplicate group or feature names and rejects a group that consumes a feature produced later, so a group may consume features from any earlier group. `DEFAULT_CATALOG` lists the groups used by the default build, `catalog.compute(table)` applies them in order, and `catalog.subset(...)` selects groups for Phase 3's ablation tiers while re-checking dependencies. Adding a group means adding one module and one entry to `DEFAULT_CATALOG`. The Phase 3 ablation tiers and the lag/polynomial expansion live in `src/fi_energy/features/ablation.py`, described below.
 
 #### Training dataset (24 features + next-hour target)
 
@@ -410,7 +410,101 @@ See [`src/fi_energy/training/README.md`](src/fi_energy/training/README.md) for t
 
 To stop the variance head memorising noise across the 24 features, the network applies dropout (`0.1`) after every hidden ReLU and `fit` defaults Adam to weight decay `1e-4`; an explicit `MLPConfig` overrides both. The deterministic baseline keeps both at `0`, so its results are unchanged.
 
-The remaining Phase 3 items are a fold-level training script and the 3-tier feature ablation; no heteroscedastic metrics have been produced yet.
+#### Three-tier feature ablation
+
+[`src/fi_energy/features/ablation.py`](src/fi_energy/features/ablation.py) defines three nested feature sets and the deterministic expansion used by `scripts/ablate_features.py`:
+
+| Tier | Features | Contents |
+| --- | ---: | --- |
+| `basic` | 6 | `wind_mw`, `consumption_mw`, `helsinki_temperature_c`, `sin_hour`, `cos_hour`, `is_weekend` |
+| `domain` | 24 | the full Phase 2 dataset |
+| `expanded` | 84 | the 24 domain features plus 1h/24h/168h lags of the 12 raw fundamentals and squared terms for all 24 features |
+
+Lags are exact timestamp lookups, not row shifts, so a missing intermediate hour stays null and row `t` can only read timestamps before `t`. Every tier is fitted on the same 25,590 complete-case rows; all 12 walk-forward folds early-stop on their validation month, and each tier's fold-12 model predicts the same 8,485-row common-complete-case holdout once. The holdout contains 8,604 rows before the expanded lag features are applied; 119 rows lack at least one 1h/24h/168h lag and are excluded so that all three tiers are scored on identical rows.
+
+```bash
+uv run python scripts/ablate_features.py
+uv run python scripts/ablate_features.py --folds 1-3 --epochs 100
+```
+
+The script writes `data/3y/models/feature_ablation.json` with per-fold validation metrics, per-month holdout diagnostics, and the comparison below.
+
+`Validation NLL` and `Validation RMSE` are means over the 12 walk-forward folds: each fold trains on every month before its validation month, early-stops on that month, and contributes one score. `Test NLL` and `Test RMSE` come from a single pass of the fold-12 model (trained through 2025-10 and early-stopped on 2025-11) over the 12-month holdout; the test set is never used for early stopping or tier selection. Lower is better for both metrics. NLL is a Gaussian log-likelihood penalty, not a c/kWh quantity, and can be negative; RMSE is in c/kWh and is the direct point-forecast error. The two answer different questions: RMSE ignores the variance head, while NLL rewards an accurate mean and a calibrated variance and can be dominated by one overconfident hour. There is no absolute "good" NLL; compare tiers and baselines on the same rows. Values are shown to three decimals because that is the stored precision, not because the third decimal is statistically meaningful: validation fold-to-fold standard deviations are about 0.3–0.9 NLL and 1.0–1.1 c/kWh, so tier differences below roughly 0.1 are weak evidence on their own. For scale, the deterministic baseline in the previous section reaches 2.97 ± 0.90 c/kWh validation RMSE; the best heteroscedastic tier here is 3.08, so "best of these three" is not yet "better than the baseline" on point error.
+
+| Tier | Features | Validation NLL | Validation RMSE | Test NLL | Test RMSE |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| basic | 6 | 1.330 | 3.530 | **2.107** | 4.511 |
+| domain | 24 | 1.245 | 3.252 | 5.212 | **4.281** |
+| expanded | 84 | **1.209** | **3.078** | 5.923 | 4.435 |
+
+<details>
+<summary><strong>Validation metrics for all 12 folds</strong></summary>
+
+| Fold | Validation month | Rows | Basic NLL | Basic RMSE | Domain NLL | Domain RMSE | Expanded NLL | Expanded RMSE |
+| ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 2024-12 | 575 | 1.227 | 3.326 | 1.133 | 3.228 | 1.139 | 3.094 |
+| 2 | 2025-01 | 744 | 1.291 | 3.505 | 0.954 | 3.183 | 0.893 | 2.593 |
+| 3 | 2025-02 | 672 | 1.520 | 3.410 | 0.737 | 2.664 | 0.647 | 2.380 |
+| 4 | 2025-03 | 744 | 1.196 | 3.575 | 0.853 | 3.363 | 1.065 | 2.979 |
+| 5 | 2025-04 | 720 | 1.669 | 5.207 | 1.263 | 3.966 | 1.152 | 3.718 |
+| 6 | 2025-05 | 744 | 1.183 | 2.930 | 0.822 | 2.184 | 0.646 | 2.095 |
+| 7 | 2025-06 | 720 | 1.212 | 3.227 | 0.800 | 3.150 | 0.802 | 3.088 |
+| 8 | 2025-07 | 718 | 1.014 | 1.629 | 1.030 | 1.734 | 0.990 | 1.828 |
+| 9 | 2025-08 | 744 | 2.228 | 5.587 | 3.888 | 5.707 | 4.077 | 6.046 |
+| 10 | 2025-09 | 720 | 1.050 | 3.420 | 1.133 | 3.024 | 0.887 | 2.784 |
+| 11 | 2025-10 | 744 | 1.191 | 3.919 | 1.113 | 3.752 | 1.122 | 3.345 |
+| 12 | 2025-11 | 720 | 1.177 | 2.627 | 1.212 | 3.068 | 1.089 | 2.982 |
+
+</details>
+
+<details>
+<summary><strong>Aggregate validation and test metrics</strong></summary>
+
+Validation summary (the 12 fold means; weighted columns weight each fold by its validation-row count):
+
+| Tier | Features | Val NLL mean ± std | Val RMSE mean ± std | Weighted NLL | Weighted RMSE | Val MAE | Mean variance | Best epoch |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| basic | 6 | 1.330 ± 0.336 | 3.530 ± 1.051 | 1.332 | 3.683 | 2.295 | 13.619 | 87.2 |
+| domain | 24 | 1.245 ± 0.850 | 3.252 ± 0.986 | 1.253 | 3.399 | 2.086 | 9.734 | 46.4 |
+| expanded | 84 | 1.209 ± 0.921 | 3.078 ± 1.072 | 1.218 | 3.258 | 1.976 | 7.684 | 28.7 |
+
+Holdout read by the fold-12 model:
+
+| Tier | Features | Test NLL | Test RMSE | Test MAE | Mean target | Mean prediction | Mean variance |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| basic | 6 | 2.107 | 4.511 | 2.803 | 5.824 | 4.624 | 14.779 |
+| domain | 24 | 5.211 | 4.281 | 2.961 | 5.824 | 5.973 | 16.435 |
+| expanded | 84 | 5.923 | 4.435 | 2.996 | 5.824 | 6.451 | 12.535 |
+
+</details>
+
+<details>
+<summary><strong>Holdout metrics by month</strong></summary>
+
+Months are calendar months across the holdout, ordered chronologically. Each appears once because the holdout spans exactly 12 months.
+
+| Holdout month | Rows | Basic NLL | Basic RMSE | Domain NLL | Domain RMSE | Expanded NLL | Expanded RMSE |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2025-12 | 742 | 1.330 | 2.744 | 1.323 | 3.235 | 1.178 | 3.676 |
+| 2026-01 | 744 | 2.402 | 4.292 | 4.377 | 3.734 | 2.004 | 3.629 |
+| 2026-02 | 672 | 2.286 | 6.885 | 3.118 | 6.614 | 3.282 | 6.816 |
+| 2026-03 | 743 | 1.000 | 2.018 | 9.609 | 1.916 | 18.199 | 1.586 |
+| 2026-04 | 720 | 2.655 | 3.835 | 12.770 | 4.140 | 7.587 | 3.363 |
+| 2026-05 | 744 | 2.668 | 3.699 | 11.570 | 4.208 | 8.318 | 3.460 |
+| 2026-06 | 720 | 1.775 | 3.368 | 6.624 | 3.196 | 8.670 | 2.857 |
+| 2026-07 | 744 | 1.233 | 2.819 | 1.367 | 2.356 | 2.195 | 2.719 |
+| 2026-08 | 744 | 1.324 | 3.240 | 1.403 | 3.409 | 1.748 | 3.819 |
+| 2026-09 | 720 | 2.436 | 4.852 | 1.905 | 5.510 | 2.177 | 5.977 |
+| 2026-10 | 531 | 1.717 | 3.861 | 2.172 | 5.853 | 2.791 | 7.383 |
+| 2026-11 | 661 | 4.664 | 8.779 | 5.430 | 5.442 | 12.534 | 5.502 |
+
+Months with fewer rows reflect gaps in the source series and the common-complete-case filter.
+
+</details>
+
+On the 8,485 common holdout rows, the domain set gives the best point accuracy: 4.28 c/kWh, about 5% better than the basic set and 3.5% better than the expanded set. The expanded set is worst on holdout NLL, consistent with uncurated lags and polynomials overfitting. The 6-feature model has the lowest holdout NLL, however, because the larger networks' variance heads predict near-zero variance for a handful of holdout hours and incur enormous NLL penalties; the domain and expanded monthly NLL spike in March–June, and the expanded set also spikes in November. Validation NLL ranks the expanded set first, so the holdout read reverses the validation ranking. The ablation therefore supports the domain features on point accuracy, not on calibration: variance-head overconfidence remains a modelling issue for the Phase 5 diagnostics.
+
+A dedicated fold-level heteroscedastic training script and checkpoint workflow remain.
 
 #### Household load profiles
 

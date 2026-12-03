@@ -24,7 +24,8 @@
 - [x] Implement the baseline deterministic MLP (`nn.MSELoss()`) in PyTorch.
 - [x] Implement `HeteroscedasticPriceNet` in PyTorch with dual outputs ($\mu_\theta(x)$ and $\sigma_\theta^2(x) = \text{Softplus}(\cdot) + 10^{-4}$) and the custom `gaussian_nll_loss` function.
 - [x] Add weight decay (`1e-4`) and dropout (`0.1`) to prevent variance head ($\sigma_\theta^2$) overfitting across the 24 features.
-- [ ] Run a 3-tier feature ablation experiment comparing test Gaussian NLL and RMSE across: (1) 6 basic features, (2) the 24 domain-engineered features, and (3) an expanded noisy feature set (adding raw lags/polynomials) to prove why domain-curated features generalize best.
+- [x] Run a 3-tier feature ablation experiment comparing test Gaussian NLL and RMSE across: (1) 6 basic features, (2) the 24 domain-engineered features, and (3) an expanded noisy feature set (adding raw lags/polynomials) to prove why domain-curated features generalize best.
+  - Result: the 24 domain features give the best holdout RMSE (4.28 c/kWh vs 4.51 basic and 4.43 expanded), and the expanded set is worst on holdout NLL (5.92 vs 5.21 domain and 2.11 basic). The 6-feature model wins holdout NLL because the larger models' variance heads become overconfident on a few hours; the domain advantage is therefore clearest on point accuracy, not calibration. See `data/3y/models/feature_ablation.json`.
 
 ## Phase 4: Contract Simulator & Evaluation
 - [ ] Implement the analytical annual cost calculator for Fixed-price offers (`12 * base_fee + sum(fixed_rate * kwh)`).
