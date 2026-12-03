@@ -377,7 +377,7 @@ The 14 plan checks recorded in `split_plan.json` confirm that every row is assig
 
 The baseline lives in [`src/fi_energy/training/mlp/baseline/`](src/fi_energy/training/mlp/baseline/), organised by domain: `network.py` holds the network definition (`BaselineNeuralNetwork`) and the optimisation loop, while `model.py` holds the fitted estimator `BaselineModel` (whose `fit` classmethod trains it). The shared `MLPConfig`, the `TrainingHistory` / `RegressionMetrics` / `DistributionMetrics` records, the pyarrow-to-tensor conversions, and the deterministic-training context manager live one level up in [`src/fi_energy/training/mlp/`](src/fi_energy/training/mlp/) so every MLP variant reuses them. It is a fully connected ReLU network (default 64 → 32 → 1) trained with `nn.MSELoss()` and Adam. `BaselineModel.fit(training, validation, config=...)` fits a `FeatureScaler` on the training rows only, standardises both tables with those frozen statistics, and trains on the training rows while the validation month drives early stopping; the weights from the best validation epoch are restored. The target stays in c/kWh, so `BaselineModel.evaluate` reports RMSE and MAE directly.
 
-Determinism comes from four choices: CPU-only execution, seeded weight initialisation, a seeded per-epoch shuffle order, and `torch.use_deterministic_algorithms(True)` while the network trains. Two calls with the same tables and `MLPConfig` therefore produce identical weights and losses. The config carries the hidden widths, learning rate, batch size, epoch cap, patience, `min_delta`, weight decay, and seed.
+Determinism comes from four choices: CPU-only execution, seeded weight initialisation, a seeded per-epoch shuffle order, and `torch.use_deterministic_algorithms(True)` while the network trains. Two calls with the same tables and `MLPConfig` therefore produce identical weights and losses. The config carries the hidden widths, learning rate, batch size, epoch cap, patience, `min_delta`, weight decay, dropout, and seed.
 
 `scripts/train_baseline.py` walks the 12 folds, seeding fold *k* with `--seed + k`, and writes per-fold metrics:
 
@@ -408,7 +408,9 @@ See [`src/fi_energy/training/README.md`](src/fi_energy/training/README.md) for t
 
 `HeteroscedasticModel` (in `src/fi_energy/training/mlp/heteroscedastic/model.py`) is the fitted analogue of `BaselineModel`. `HeteroscedasticModel.fit(training, validation, config=...)` fits the scaler on the training rows only, trains the network with Adam against Gaussian NLL, early-stops on the validation NLL, and restores the best epoch's weights. `predict` returns `(mean, variance)`, and `evaluate` returns a `DistributionMetrics` record with NLL, RMSE, MAE, and the predicted moments. Checkpoints use the format `fi_energy.heteroscedastic_price_net`.
 
-The remaining Phase 3 items add weight decay (`1e-4`) and dropout (`0.1`), a fold-level training script, and the 3-tier feature ablation; no heteroscedastic metrics have been produced yet.
+To stop the variance head memorising noise across the 24 features, the network applies dropout (`0.1`) after every hidden ReLU and `fit` defaults Adam to weight decay `1e-4`; an explicit `MLPConfig` overrides both. The deterministic baseline keeps both at `0`, so its results are unchanged.
+
+The remaining Phase 3 items are a fold-level training script and the 3-tier feature ablation; no heteroscedastic metrics have been produced yet.
 
 #### Household load profiles
 

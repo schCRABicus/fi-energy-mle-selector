@@ -22,6 +22,8 @@ from fi_energy.training.mlp.baseline import (
     TrainingHistory,
 )
 from fi_energy.training.mlp.heteroscedastic import (
+    DEFAULT_DROPOUT,
+    DEFAULT_WEIGHT_DECAY,
     VARIANCE_FLOOR,
     DistributionMetrics,
     HeteroscedasticModel,
@@ -30,7 +32,9 @@ from fi_energy.training.mlp.heteroscedastic import (
 )
 
 __all__ = [
+    "DEFAULT_DROPOUT",
     "DEFAULT_HIDDEN_SIZES",
+    "DEFAULT_WEIGHT_DECAY",
     "VARIANCE_FLOOR",
     "BaselineModel",
     "BaselineNeuralNetwork",

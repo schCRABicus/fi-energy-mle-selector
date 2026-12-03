@@ -106,7 +106,7 @@ class BaselineModel:
             with torch.random.fork_rng(devices=[]):
                 torch.manual_seed(config.seed)
                 neural_network = BaselineNeuralNetwork(
-                    len(names), config.hidden_sizes
+                    len(names), config.hidden_sizes, config.dropout
                 )
                 history = neural_network._train(
                     train_features,
@@ -277,7 +277,7 @@ class BaselineModel:
         if not isinstance(state_dict, dict):
             raise ValueError("Checkpoint has no state_dict.")
         neural_network = BaselineNeuralNetwork(
-            len(feature_columns), config.hidden_sizes
+            len(feature_columns), config.hidden_sizes, config.dropout
         )
         try:
             neural_network.load_state_dict(state_dict)

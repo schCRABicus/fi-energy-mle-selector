@@ -6,7 +6,13 @@ import math
 import pyarrow as pa
 from collections.abc import Iterable
 
-__all__ = ["finite_float", "hidden_sizes", "positive_int", "require_table"]
+__all__ = [
+    "dropout_probability",
+    "finite_float",
+    "hidden_sizes",
+    "positive_int",
+    "require_table",
+]
 
 
 def positive_int(value: int, name: str) -> int:
@@ -30,6 +36,16 @@ def finite_float(value: float, name: str) -> float:
     if not math.isfinite(number):
         raise ValueError(f"{name} must be finite, got {number}.")
     return number
+
+
+def dropout_probability(value: float, name: str = "dropout") -> float:
+    """Returns ``value`` as a finite dropout probability in ``[0, 1)``."""
+    probability = finite_float(value, name)
+    if not 0.0 <= probability < 1.0:
+        raise ValueError(
+            f"{name} must be in [0, 1), got {probability}."
+        )
+    return probability
 
 
 def hidden_sizes(value: Iterable[int]) -> tuple[int, ...]:

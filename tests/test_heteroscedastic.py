@@ -7,6 +7,8 @@ import pytest
 import torch
 
 from fi_energy.training import (
+    DEFAULT_DROPOUT,
+    DEFAULT_WEIGHT_DECAY,
     VARIANCE_FLOOR,
     HeteroscedasticModel,
     HeteroscedasticPriceNet,
@@ -65,6 +67,29 @@ def test_forward_returns_a_mean_and_positive_variance_per_row():
     assert variance.shape == (5, 1)
     assert bool(torch.all(variance > 0.0))
     assert bool(torch.all(variance >= VARIANCE_FLOOR))
+
+
+def test_dropout_is_active_only_while_training():
+    torch.manual_seed(0)
+    network = HeteroscedasticPriceNet(4, (16,), dropout=0.5)
+    features = torch.ones(64, 4)
+
+    network.train()
+    first_mean, _ = network(features)
+    second_mean, _ = network(features)
+    assert not torch.equal(first_mean, second_mean)
+
+    network.eval()
+    with torch.no_grad():
+        eval_first, _ = network(features)
+        eval_second, _ = network(features)
+    assert torch.equal(eval_first, eval_second)
+
+
+def test_dropout_defaults_to_the_regularised_probability():
+    network = HeteroscedasticPriceNet(4, (8,))
+
+    assert network.dropout == pytest.approx(DEFAULT_DROPOUT)
 
 
 def test_forward_rejects_the_wrong_input_shape():
@@ -196,6 +221,21 @@ def test_fit_uses_training_statistics_only():
     assert fitted.validation_rows == 2
 
 
+def test_fit_defaults_to_the_regularised_configuration():
+    train = regression_table([0.0, 1.0, 2.0], [0.0, 1.0, 2.0], [0.0, 1.0, 2.0])
+    validation = regression_table([0.5], [0.5], [0.5])
+
+    fitted = HeteroscedasticModel.fit(
+        train,
+        validation,
+        feature_columns=("a", "b"),
+        target_column=TARGET,
+    )
+
+    assert fitted.config.weight_decay == pytest.approx(DEFAULT_WEIGHT_DECAY)
+    assert fitted.config.dropout == pytest.approx(DEFAULT_DROPOUT)
+
+
 def test_fit_predicts_a_mean_and_a_positive_variance():
     a_values, b_values, targets = linear_data(50)
     train = regression_table(a_values[:40], b_values[:40], targets[:40])
@@ -227,7 +267,7 @@ def test_training_is_deterministic_for_a_fixed_seed():
     a_values, b_values, targets = linear_data(60)
     train = regression_table(a_values[:40], b_values[:40], targets[:40])
     validation = regression_table(a_values[40:], b_values[40:], targets[40:])
-    config = small_config(max_epochs=20, patience=20)
+    config = small_config(max_epochs=20, patience=20, dropout=0.2)
 
     first = HeteroscedasticModel.fit(
         train,

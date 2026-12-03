@@ -17,6 +17,7 @@ import torch
 from torch import nn
 
 from fi_energy.training.mlp._validation import (
+    dropout_probability,
     hidden_sizes as _hidden_sizes,
     positive_int,
 )
@@ -33,15 +34,18 @@ class BaselineNeuralNetwork(nn.Module):
         self,
         input_size: int,
         hidden_sizes: tuple[int, ...] = DEFAULT_HIDDEN_SIZES,
+        dropout: float = 0.0,
     ) -> None:
         super().__init__()
         self.input_size = positive_int(input_size, "input_size")
         self.hidden_sizes = _hidden_sizes(hidden_sizes)
+        self.dropout = dropout_probability(dropout)
         layers: list[nn.Module] = []
         width = self.input_size
         for size in self.hidden_sizes:
             layers.append(nn.Linear(width, size))
             layers.append(nn.ReLU())
+            layers.append(nn.Dropout(self.dropout))
             width = size
         layers.append(nn.Linear(width, 1))
         self.network = nn.Sequential(*layers)

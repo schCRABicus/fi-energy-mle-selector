@@ -19,13 +19,22 @@ import torch
 from torch import nn
 
 from fi_energy.training.mlp._validation import (
+    dropout_probability,
     hidden_sizes as _hidden_sizes,
     positive_int,
 )
 from fi_energy.training.mlp.config import DEFAULT_HIDDEN_SIZES, MLPConfig
 from fi_energy.training.mlp.dto import TrainingHistory
 
-__all__ = ["HeteroscedasticPriceNet", "VARIANCE_FLOOR", "gaussian_nll_loss"]
+__all__ = [
+    "DEFAULT_DROPOUT",
+    "HeteroscedasticPriceNet",
+    "VARIANCE_FLOOR",
+    "gaussian_nll_loss",
+]
+
+DEFAULT_DROPOUT = 0.1
+"""The dropout probability of the regularised trunk by default."""
 
 VARIANCE_FLOOR = 1e-4
 """The smallest variance the network can emit, added after Softplus."""
@@ -38,16 +47,19 @@ class HeteroscedasticPriceNet(nn.Module):
         self,
         input_size: int,
         hidden_sizes: tuple[int, ...] = DEFAULT_HIDDEN_SIZES,
+        dropout: float = DEFAULT_DROPOUT,
     ) -> None:
         super().__init__()
         self.input_size = positive_int(input_size, "input_size")
         self.hidden_sizes = _hidden_sizes(hidden_sizes)
+        self.dropout = dropout_probability(dropout)
 
         layers: list[nn.Module] = []
         width = self.input_size
         for size in self.hidden_sizes:
             layers.append(nn.Linear(width, size))
             layers.append(nn.ReLU())
+            layers.append(nn.Dropout(self.dropout))
             width = size
         self.trunk = nn.Sequential(*layers)
         self.mean_head = nn.Linear(width, 1)

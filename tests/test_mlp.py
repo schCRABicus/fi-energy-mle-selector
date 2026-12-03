@@ -62,6 +62,19 @@ def test_forward_returns_one_prediction_per_row():
         model(torch.zeros(5, 2))
 
 
+def test_dropout_is_active_only_while_training():
+    torch.manual_seed(0)
+    network = BaselineNeuralNetwork(3, (8,), dropout=0.5)
+    features = torch.ones(64, 3)
+
+    network.train()
+    assert not torch.equal(network(features), network(features))
+
+    network.eval()
+    with torch.no_grad():
+        assert torch.equal(network(features), network(features))
+
+
 def test_fit_uses_training_statistics_only():
     train = regression_table([0.0, 1.0, 2.0], [0.0, 1.0, 2.0], [0.0, 1.0, 2.0])
     validation = regression_table(
@@ -219,6 +232,7 @@ def test_fitted_model_serialises_to_json():
         statistics.fmean(a_values[:40]), abs=1e-6
     )
     assert payload["config"]["hidden_sizes"] == [16]
+    assert payload["config"]["dropout"] == 0.0
     assert payload["target_column"] == TARGET
 
 
@@ -377,6 +391,12 @@ def test_config_validation():
         MLPConfig(min_delta=-1.0)
     with pytest.raises(ValueError, match="weight_decay"):
         MLPConfig(weight_decay=-1.0)
+    with pytest.raises(ValueError, match="dropout"):
+        MLPConfig(dropout=-0.1)
+    with pytest.raises(ValueError, match="dropout"):
+        MLPConfig(dropout=1.0)
+    with pytest.raises(TypeError, match="dropout"):
+        MLPConfig(dropout=True)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="seed"):
         MLPConfig(seed=-1)
     with pytest.raises(TypeError, match="seed"):

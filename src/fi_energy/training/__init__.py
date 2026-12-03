@@ -1,6 +1,8 @@
 """Phase 3 training utilities: splits, scaling, and the PyTorch MLP family."""
 
 from fi_energy.training.mlp import (
+    DEFAULT_DROPOUT,
+    DEFAULT_WEIGHT_DECAY,
     VARIANCE_FLOOR,
     BaselineModel,
     BaselineNeuralNetwork,
@@ -35,7 +37,9 @@ from fi_energy.training.splits import (
 )
 
 __all__ = [
+    "DEFAULT_DROPOUT",
     "DEFAULT_SPLIT",
+    "DEFAULT_WEIGHT_DECAY",
     "EXCLUDED",
     "SPLIT_FOLD_COLUMN",
     "SPLIT_ROLE_COLUMN",

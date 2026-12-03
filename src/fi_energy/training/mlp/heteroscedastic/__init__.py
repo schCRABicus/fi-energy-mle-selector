@@ -21,15 +21,21 @@ from fi_energy.training.mlp.dto import (
     RegressionMetrics,
     TrainingHistory,
 )
-from fi_energy.training.mlp.heteroscedastic.model import HeteroscedasticModel
+from fi_energy.training.mlp.heteroscedastic.model import (
+    DEFAULT_WEIGHT_DECAY,
+    HeteroscedasticModel,
+)
 from fi_energy.training.mlp.heteroscedastic.network import (
+    DEFAULT_DROPOUT,
     VARIANCE_FLOOR,
     HeteroscedasticPriceNet,
     gaussian_nll_loss,
 )
 
 __all__ = [
+    "DEFAULT_DROPOUT",
     "DEFAULT_HIDDEN_SIZES",
+    "DEFAULT_WEIGHT_DECAY",
     "VARIANCE_FLOOR",
     "DistributionMetrics",
     "HeteroscedasticModel",

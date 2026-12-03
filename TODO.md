@@ -23,7 +23,7 @@
 - [x] Implement a season-balanced chronological split: a 24-month development window (2023-12 → 2025-11) with 12 expanding-window monthly walk-forward folds for model selection, and the most recent 12 months (2025-12 → 2026-11) held out; fit `FeatureScaler` per fold on training rows only.
 - [x] Implement the baseline deterministic MLP (`nn.MSELoss()`) in PyTorch.
 - [x] Implement `HeteroscedasticPriceNet` in PyTorch with dual outputs ($\mu_\theta(x)$ and $\sigma_\theta^2(x) = \text{Softplus}(\cdot) + 10^{-4}$) and the custom `gaussian_nll_loss` function.
-- [ ] Add weight decay (`1e-4`) and dropout (`0.1`) to prevent variance head ($\sigma_\theta^2$) overfitting across the 24 features.
+- [x] Add weight decay (`1e-4`) and dropout (`0.1`) to prevent variance head ($\sigma_\theta^2$) overfitting across the 24 features.
 - [ ] Run a 3-tier feature ablation experiment comparing test Gaussian NLL and RMSE across: (1) 6 basic features, (2) the 24 domain-engineered features, and (3) an expanded noisy feature set (adding raw lags/polynomials) to prove why domain-curated features generalize best.
 
 ## Phase 4: Contract Simulator & Evaluation

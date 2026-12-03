@@ -104,7 +104,8 @@ them would make the hierarchy ambiguous.
 | **Loss** | The scalar minimised during training. The baseline uses mean squared error. |
 | **Adam** | The gradient-descent optimizer used here. |
 | **Learning rate** | Adam's step size (default `1e-3`). |
-| **Weight decay** | L2 regularisation strength; `0` in the baseline. |
+| **Weight decay** | L2 regularisation strength; `0` in the baseline, `1e-4` by default for the heteroscedastic model. |
+| **Dropout** | Randomly zeroes a fraction of hidden activations during training; `0` in the baseline, `0.1` by default for the heteroscedastic model. |
 | **Hyperparameter** | A setting chosen before training (layer widths, learning rate, patience), not learned from data. |
 | **Hyperparameter tuning (sweep)** | Fitting every combination in a grid and ranking the configurations by validation score. `scripts/tune_baseline_hyperparameters.py` does this; it orchestrates many training runs rather than training one model. |
 | **Seed** | The integer that fixes random weight initialisation and shuffle order. |
@@ -317,7 +318,7 @@ PyTorch build. The script additionally seeds fold *k* with `--seed + k`.
 
 ## Configuration
 
-`MLPConfig` defaults:
+`MLPConfig` is shared by every MLP model. Its defaults:
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -327,11 +328,13 @@ PyTorch build. The script additionally seeds fold *k* with `--seed + k`.
 | `max_epochs` | `200` | Upper bound on epochs. |
 | `patience` | `25` | Stale epochs tolerated before early stopping. |
 | `min_delta` | `1e-5` | Minimum validation improvement that counts. |
-| `weight_decay` | `0.0` | L2 regularisation; the baseline disables it. |
+| `weight_decay` | `0.0` | Adam L2 regularisation. The baseline keeps it at 0; `HeteroscedasticModel.fit` defaults to `1e-4`. |
+| `dropout` | `0.0` | Dropout probability after each hidden ReLU. The baseline keeps it at 0; `HeteroscedasticModel.fit` defaults to `0.1`. |
 | `seed` | `42` | Initialisation and shuffle seed. |
 
 All fields are validated at construction: widths must be positive integers,
-rates finite and non-negative, and the seed a non-negative integer.
+rates finite and non-negative, `dropout` in `[0, 1)`, and the seed a
+non-negative integer.
 
 ---
 
@@ -342,16 +345,24 @@ the input features through a shared ReLU trunk and then splits into two linear
 heads:
 
 ```text
-x (24) → Linear → ReLU → … → trunk
-                                ├── mean_head     → μ(x)
-                                └── variance_head → σ²(x) = Softplus(·) + 1e-4
+x (24) → Linear → ReLU → Dropout → … → trunk
+                                          ├── mean_head     → μ(x)
+                                          └── variance_head → σ²(x) = Softplus(·) + 1e-4
 ```
 
-`HeteroscedasticPriceNet(input_size, hidden_sizes)` returns
+`HeteroscedasticPriceNet(input_size, hidden_sizes, dropout=0.1)` returns
 `(mean, variance)`, each of shape `(rows, 1)`. Softplus keeps the variance
 non-negative, and the `1e-4` floor keeps it strictly positive, so the loss can
 always divide by it. Both heads read the same trunk, so the variance estimate
 conditions on exactly the features that produce the mean.
+
+The trunk applies dropout after every hidden ReLU (default probability `0.1`).
+Dropout is active only in training mode, so `predict` and `evaluate` use the
+full network. `HeteroscedasticModel.fit` also defaults Adam to
+`weight_decay=1e-4`. Together these keep the variance head from memorising
+noise across the 24 features; passing an explicit `MLPConfig` overrides both
+defaults. The deterministic baseline keeps `dropout=0` and
+`weight_decay=0`, so its reported numbers are unchanged.
 
 `gaussian_nll_loss(mean, variance, target)` implements the Gaussian negative
 log-likelihood from the [root README](../../../README.md):

@@ -24,13 +24,17 @@ from fi_energy.training.mlp._validation import require_table
 from fi_energy.training.mlp.config import MLPConfig
 from fi_energy.training.mlp.dto import DistributionMetrics, TrainingHistory
 from fi_energy.training.mlp.heteroscedastic.network import (
+    DEFAULT_DROPOUT,
     HeteroscedasticPriceNet,
     gaussian_nll_loss,
 )
 from fi_energy.training.mlp.tensors import feature_matrix, target_vector
 from fi_energy.training.scaling import ColumnStatistics, FeatureScaler
 
-__all__ = ["HeteroscedasticModel"]
+__all__ = ["DEFAULT_WEIGHT_DECAY", "HeteroscedasticModel"]
+
+DEFAULT_WEIGHT_DECAY = 1e-4
+"""The Adam weight decay used when ``fit`` receives no configuration."""
 
 _CHECKPOINT_FORMAT = "fi_energy.heteroscedastic_price_net"
 _CHECKPOINT_VERSION = 1
@@ -82,6 +86,10 @@ class HeteroscedasticModel:
         two calls with the same data and config produce identical weights and
         losses.
 
+        When ``config`` is omitted the model uses ``MLPConfig`` with the
+        regularisation this network needs: weight decay ``1e-4`` and dropout
+        ``0.1``. Passing a config overrides both.
+
         Raises:
             TypeError: If a table or ``config`` has the wrong type.
             ValueError: If a table is empty, a column is missing, non-floating,
@@ -89,7 +97,10 @@ class HeteroscedasticModel:
             RuntimeError: If a loss becomes non-finite during training.
         """
         if config is None:
-            config = MLPConfig()
+            config = MLPConfig(
+                weight_decay=DEFAULT_WEIGHT_DECAY,
+                dropout=DEFAULT_DROPOUT,
+            )
         if not isinstance(config, MLPConfig):
             raise TypeError(
                 f"config must be an MLPConfig, got {type(config).__name__}."
@@ -112,7 +123,7 @@ class HeteroscedasticModel:
             with torch.random.fork_rng(devices=[]):
                 torch.manual_seed(config.seed)
                 neural_network = HeteroscedasticPriceNet(
-                    len(names), config.hidden_sizes
+                    len(names), config.hidden_sizes, config.dropout
                 )
                 history = neural_network._train(
                     train_features,
@@ -295,7 +306,7 @@ class HeteroscedasticModel:
         if not isinstance(state_dict, dict):
             raise ValueError("Checkpoint has no state_dict.")
         neural_network = HeteroscedasticPriceNet(
-            len(feature_columns), config.hidden_sizes
+            len(feature_columns), config.hidden_sizes, config.dropout
         )
         try:
             neural_network.load_state_dict(state_dict)
