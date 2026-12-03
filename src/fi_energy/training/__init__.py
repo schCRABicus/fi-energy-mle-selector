@@ -1,11 +1,16 @@
-"""Phase 3 training utilities: chronological splits, scaling, and baselines."""
+"""Phase 3 training utilities: splits, scaling, and the PyTorch MLP family."""
 
 from fi_energy.training.mlp import (
+    VARIANCE_FLOOR,
     BaselineModel,
     BaselineNeuralNetwork,
+    DistributionMetrics,
+    HeteroscedasticModel,
+    HeteroscedasticPriceNet,
     MLPConfig,
     RegressionMetrics,
     TrainingHistory,
+    gaussian_nll_loss,
 )
 from fi_energy.training.scaling import (
     ColumnStatistics,
@@ -37,10 +42,14 @@ __all__ = [
     "TEST",
     "TRAIN_ONLY",
     "VALIDATION",
+    "VARIANCE_FLOOR",
     "BaselineModel",
     "BaselineNeuralNetwork",
     "ColumnStatistics",
+    "DistributionMetrics",
     "FeatureScaler",
+    "HeteroscedasticModel",
+    "HeteroscedasticPriceNet",
     "MLPConfig",
     "RegressionMetrics",
     "SplitFold",
@@ -50,6 +59,7 @@ __all__ = [
     "build_folds",
     "development_table",
     "fold_tables",
+    "gaussian_nll_loss",
     "holdout_table",
     "select_window",
 ]

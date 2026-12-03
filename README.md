@@ -37,7 +37,7 @@ $$\mathcal{L}_{\text{NLL}}(\theta) = \frac{1}{N} \sum_{t=1}^{N} \left( \frac{\bi
 │       │   └── energy_charts/# Energy-Charts client and Nord Pool spot-price fetcher
 │       │       └── data/     # Committed 1-day Parquet snapshots for offline runs
 │       ├── features/         # Phase 2 feature engineering (catalog, groups, 24-feature dataset)
-│       ├── training/         # Phase 3 splits, training-only scaling, and the MLP baseline
+│       ├── training/         # Phase 3 splits, scaling, baseline and heteroscedastic networks
 │       ├── profiles/         # Standard Finnish household hourly load profiles
 │       └── contracts/        # Retail offer domain model + sahkonhinta.fi adapter
 ├── tests/            # Offline unit tests and live API integration tests
@@ -375,7 +375,7 @@ The 14 plan checks recorded in `split_plan.json` confirm that every row is assig
 
 #### Baseline MLP (PyTorch)
 
-The baseline lives in [`src/fi_energy/training/mlp/baseline/`](src/fi_energy/training/mlp/baseline/), organised by domain: `network.py` holds the network definition (`BaselineNeuralNetwork`), the pyarrow-to-tensor conversions, and the optimisation loop, while `model.py` holds the fitted estimator `BaselineModel` (whose `fit` classmethod trains it). The shared `MLPConfig` and the `TrainingHistory` / `RegressionMetrics` records live one level up in [`src/fi_energy/training/mlp/`](src/fi_energy/training/mlp/) so other MLP variants can reuse them. It is a fully connected ReLU network (default 64 → 32 → 1) trained with `nn.MSELoss()` and Adam. `BaselineModel.fit(training, validation, config=...)` fits a `FeatureScaler` on the training rows only, standardises both tables with those frozen statistics, and trains on the training rows while the validation month drives early stopping; the weights from the best validation epoch are restored. The target stays in c/kWh, so `BaselineModel.evaluate` reports RMSE and MAE directly.
+The baseline lives in [`src/fi_energy/training/mlp/baseline/`](src/fi_energy/training/mlp/baseline/), organised by domain: `network.py` holds the network definition (`BaselineNeuralNetwork`) and the optimisation loop, while `model.py` holds the fitted estimator `BaselineModel` (whose `fit` classmethod trains it). The shared `MLPConfig`, the `TrainingHistory` / `RegressionMetrics` / `DistributionMetrics` records, the pyarrow-to-tensor conversions, and the deterministic-training context manager live one level up in [`src/fi_energy/training/mlp/`](src/fi_energy/training/mlp/) so every MLP variant reuses them. It is a fully connected ReLU network (default 64 → 32 → 1) trained with `nn.MSELoss()` and Adam. `BaselineModel.fit(training, validation, config=...)` fits a `FeatureScaler` on the training rows only, standardises both tables with those frozen statistics, and trains on the training rows while the validation month drives early stopping; the weights from the best validation epoch are restored. The target stays in c/kWh, so `BaselineModel.evaluate` reports RMSE and MAE directly.
 
 Determinism comes from four choices: CPU-only execution, seeded weight initialisation, a seeded per-epoch shuffle order, and `torch.use_deterministic_algorithms(True)` while the network trains. Two calls with the same tables and `MLPConfig` therefore produce identical weights and losses. The config carries the hidden widths, learning rate, batch size, epoch cap, patience, `min_delta`, weight decay, and seed.
 
@@ -401,6 +401,14 @@ Checkpoints are plain `BaselineModel.save` / `BaselineModel.load` round trips: t
 Each fold records its training and validation windows, epochs run, best epoch, validation MSE, RMSE, MAE, the fitted `FeatureScaler` statistics, and the RMSE of a constant "training-mean" predictor. The summary reports mean ± standard deviation across folds plus a validation-row-weighted RMSE. Folds come from `fold_tables`, so the holdout is never read. On the current dataset the baseline reaches **2.97 ± 0.90 c/kWh** validation RMSE (3.10 c/kWh weighted) and beats the constant predictor in all 12 folds; these numbers are the reference point for the heteroscedastic model and the feature-ablation study. A default grid sweep run with `scripts/tune_baseline_hyperparameters.py` ranks `128,64` at **2.84 ± 0.75 c/kWh** on the same validation folds, ahead of the shipped `64,32` default; that is a selection result on the validation folds, not a holdout estimate, and the chosen width should be confirmed once on the holdout before being treated as final.
 
 See [`src/fi_energy/training/README.md`](src/fi_energy/training/README.md) for the glossary (fold, RMSE, fit, and the rest), fold diagram, module map, and a step-by-step description of the training algorithm.
+
+#### Heteroscedastic price network (PyTorch)
+
+[`src/fi_energy/training/mlp/heteroscedastic/network.py`](src/fi_energy/training/mlp/heteroscedastic/network.py) defines `HeteroscedasticPriceNet`, the probabilistic model this project is built around. A shared ReLU trunk splits into two linear heads; `forward` returns `(mean, variance)` per row, with `variance = Softplus(variance_head) + 1e-4` so the variance is always strictly positive and never below the floor. The custom `gaussian_nll_loss(mean, variance, target)` is the mean of `0.5 * ((y − μ)² / σ² + ln σ²)`, the negative log-likelihood of `y ~ N(μ(x), σ²(x))` up to a constant. The network and loss are exported from `fi_energy.training`.
+
+`HeteroscedasticModel` (in `src/fi_energy/training/mlp/heteroscedastic/model.py`) is the fitted analogue of `BaselineModel`. `HeteroscedasticModel.fit(training, validation, config=...)` fits the scaler on the training rows only, trains the network with Adam against Gaussian NLL, early-stops on the validation NLL, and restores the best epoch's weights. `predict` returns `(mean, variance)`, and `evaluate` returns a `DistributionMetrics` record with NLL, RMSE, MAE, and the predicted moments. Checkpoints use the format `fi_energy.heteroscedastic_price_net`.
+
+The remaining Phase 3 items add weight decay (`1e-4`) and dropout (`0.1`), a fold-level training script, and the 3-tier feature ablation; no heteroscedastic metrics have been produced yet.
 
 #### Household load profiles
 

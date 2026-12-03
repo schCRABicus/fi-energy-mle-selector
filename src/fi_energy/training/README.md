@@ -1,12 +1,15 @@
 # Phase 3 — Training
 
-This directory turns the Phase 2 feature table into a model-selection harness
-and a deterministic PyTorch baseline. It has three responsibilities:
+This directory turns the Phase 2 feature table into a model-selection harness,
+a deterministic PyTorch baseline, and a probabilistic heteroscedastic network.
+It has three responsibilities:
 
 1. **Split** the three-year dataset into a season-balanced development window
    and an untouched 12-month holdout, then into monthly walk-forward folds.
 2. **Standardise** features with statistics fitted on training rows only.
-3. **Train and evaluate** the baseline MLP on every fold.
+3. **Train and evaluate** the baseline MLP on every fold, and define, fit, and
+   evaluate the heteroscedastic network with Gaussian NLL that the next Phase 3
+   steps ablate.
 
 The split and scaler are described in the root [`README.md`](../../../README.md).
 This document explains the vocabulary, the module layout, the training
@@ -23,9 +26,14 @@ algorithm, the metrics, and how to reproduce the results.
 | `mlp/config.py` | `MLPConfig` — shared hyperparameters and their validation |
 | `mlp/dto.py` | `TrainingHistory`, `RegressionMetrics` — shared result records |
 | `mlp/_validation.py` | Shared argument validators (internal) |
-| `mlp/baseline/network.py` | The baseline network: `BaselineNeuralNetwork`, pyarrow → tensor conversion, and the optimisation loop |
+| `mlp/_determinism.py` | Deterministic-kernel context manager shared by the estimators (internal) |
+| `mlp/tensors.py` | pyarrow → tensor conversion shared by the estimators |
+| `mlp/baseline/network.py` | The baseline network: `BaselineNeuralNetwork` and its optimisation loop |
 | `mlp/baseline/model.py` | `BaselineModel` — fitted estimator with `fit`, `predict`, `evaluate`, `save`, `load` |
 | `mlp/baseline/__init__.py` | Public baseline exports |
+| `mlp/heteroscedastic/network.py` | `HeteroscedasticPriceNet` with mean and variance heads, its optimisation loop, and `gaussian_nll_loss` |
+| `mlp/heteroscedastic/model.py` | `HeteroscedasticModel` — fitted estimator with `fit`, `predict`, `evaluate`, `save`, `load` |
+| `mlp/heteroscedastic/__init__.py` | Public heteroscedastic exports |
 | `mlp/__init__.py` | Re-exports the MLP family so `fi_energy.training` stays stable |
 
 The package is re-exported from `fi_energy.training`, so callers normally
@@ -83,7 +91,7 @@ them would make the hierarchy ambiguous.
 
 | Term | Meaning in this project |
 | --- | --- |
-| **Fit** | Estimate a model's parameters from data. `BaselineModel.fit` means "train the baseline MLP": learn its weights, and the scaler's statistics, from the training rows. |
+| **Fit** | Estimate a model's parameters from data. `BaselineModel.fit` / `HeteroscedasticModel.fit` mean "train the model": learn its weights, and the scaler's statistics, from the training rows. |
 | **Checkpoint** | A `.pt` file holding a fitted model's weights plus the scaler, feature list, configuration, and history — enough to reload and predict without training again. |
 | **Baseline** | A deliberately simple reference model. It gives later models a floor to beat; here, a small learned MLP trained with MSE. |
 | **Naive baseline** | A non-learned predictor, such as "always predict the training mean". The script computes one per fold as a sanity floor; it is not the same object as the baseline MLP. |
@@ -106,6 +114,17 @@ them would make the hierarchy ambiguous.
 | **`min_delta`** | The smallest validation-loss decrease counted as an improvement (default `1e-5`). |
 | **Best epoch** | The epoch with the lowest validation loss; its weights are restored before the model is returned. |
 | **Overfitting** | Fitting training noise so closely that validation error rises. |
+
+### Uncertainty
+
+| Term | Meaning in this project |
+| --- | --- |
+| **Heteroscedastic** | Having a variance that changes with the input. The model predicts one variance per hour instead of assuming a constant noise level. |
+| **Mean head** | The linear output that predicts μ(x), the conditional mean in c/kWh. |
+| **Variance head** | The linear output transformed by Softplus plus the floor to predict σ²(x) > 0. |
+| **Softplus** | `ln(1 + eˣ)`, a smooth non-negative function; keeps the variance positive. |
+| **Variance floor** | `1e-4`, the smallest variance the network can emit; prevents division by zero and an unbounded loss. |
+| **Gaussian NLL** | Negative log-likelihood of `y ~ N(μ, σ²)`: `0.5 * ((y − μ)² / σ² + ln σ²)` per row, averaged. |
 
 ### Preprocessing
 
@@ -191,6 +210,8 @@ Module dependencies:
 ```mermaid
 flowchart LR
     config["config.py"] --> validation["_validation.py"]
+    tensors["tensors.py"]
+    determinism["_determinism.py"]
     network["baseline/network.py"] --> config
     network --> validation
     network --> dto["dto.py"]
@@ -199,6 +220,18 @@ flowchart LR
     model --> validation
     model --> dto
     model --> scaling["../scaling.py"]
+    model --> tensors
+    model --> determinism
+    hetero["heteroscedastic/network.py"] --> config
+    hetero --> validation
+    hetero --> dto
+    hetero_model["heteroscedastic/model.py"] --> hetero
+    hetero_model --> config
+    hetero_model --> validation
+    hetero_model --> dto
+    hetero_model --> scaling
+    hetero_model --> tensors
+    hetero_model --> determinism
 ```
 
 ---
@@ -302,6 +335,69 @@ rates finite and non-negative, and the seed a non-negative integer.
 
 ---
 
+## Heteroscedastic price network
+
+`mlp/heteroscedastic/network.py` defines the project's target model. It passes
+the input features through a shared ReLU trunk and then splits into two linear
+heads:
+
+```text
+x (24) → Linear → ReLU → … → trunk
+                                ├── mean_head     → μ(x)
+                                └── variance_head → σ²(x) = Softplus(·) + 1e-4
+```
+
+`HeteroscedasticPriceNet(input_size, hidden_sizes)` returns
+`(mean, variance)`, each of shape `(rows, 1)`. Softplus keeps the variance
+non-negative, and the `1e-4` floor keeps it strictly positive, so the loss can
+always divide by it. Both heads read the same trunk, so the variance estimate
+conditions on exactly the features that produce the mean.
+
+`gaussian_nll_loss(mean, variance, target)` implements the Gaussian negative
+log-likelihood from the [root README](../../../README.md):
+
+```text
+L = mean( 0.5 * ((y − μ)² / σ² + ln σ²) )
+```
+
+It is the maximum-likelihood objective for `y ~ N(μ(x), σ²(x))`: the
+`(y − μ)² / σ²` term makes a miss cheap where the model is already uncertain,
+and the `ln σ²` term stops the model from inflating every variance to reduce
+that ratio. The function validates that the three tensors share one shape and
+that the variance is strictly positive.
+
+### The fitted estimator
+
+`HeteroscedasticModel.fit(training_table, validation_table, config=...)` is
+the probabilistic analogue of `BaselineModel.fit`. It follows the same leakage
+boundary and determinism rules:
+
+1. Fit a `FeatureScaler` on the training rows only.
+2. Standardise the training and validation feature columns with it.
+3. Seed PyTorch, build `HeteroscedasticPriceNet`, and train with Adam against
+   `gaussian_nll_loss`.
+4. Early-stop on the validation NLL, restore the best epoch's weights, and
+   return the fitted estimator with the scaler, config, history, column names,
+   and row counts.
+
+`predict(table)` returns `(mean, variance)`, two one-dimensional tensors: the
+conditional mean in c/kWh and the conditional variance in (c/kWh)².
+`evaluate(table)` returns a `DistributionMetrics` record with the mean NLL,
+RMSE, MAE, `mean_target`, `mean_prediction`, and `mean_variance`; the last
+three are diagnostic, not part of the objective. NLL is the early-stopping
+signal and the primary probabilistic score; RMSE keeps the point-forecast
+comparison with the baseline.
+
+Checkpoints use `HeteroscedasticModel.save` / `load` with format
+`fi_energy.heteroscedastic_price_net`, version 1, and otherwise mirror the
+baseline payload: `state_dict`, config, scaler, history, feature and target
+names, and row counts.
+
+Weight decay and dropout, the training script, and the 3-tier feature ablation
+follow in the next Phase 3 steps.
+
+---
+
 ## Metrics
 
 For predictions `ŷ` and targets `y` over `n` rows:
@@ -313,7 +409,9 @@ MAE  = (1/n) Σ |ŷᵢ − yᵢ|            units: c/kWh
 ```
 
 `RegressionMetrics` also returns `mean_target` and `mean_prediction`, which
-show whether the model is systematically high or low.
+show whether the model is systematically high or low. The heteroscedastic
+estimator returns `DistributionMetrics` instead: the same RMSE, MAE, and means,
+plus the Gaussian NLL and `mean_variance`.
 
 The training script adds a **constant baseline** per fold: predict the training
 target mean for every validation row. It is not a learned model; it is a sanity
@@ -389,6 +487,20 @@ print(metrics.rmse, metrics.mae)
 print(fitted.history.best_epoch, fitted.history.epochs_run)
 ```
 
+The heteroscedastic analogue shares the call shape but returns two conditional
+parameters and a distribution metric:
+
+```python
+from fi_energy.training import HeteroscedasticModel
+
+fitted = HeteroscedasticModel.fit(training, validation)
+mean, variance = fitted.predict(validation)
+metrics = fitted.evaluate(validation)
+
+print(metrics.nll, metrics.rmse, metrics.mean_variance)
+fitted.save("data/3y/models/checkpoints/heteroscedastic_fold_01.pt")
+```
+
 The metrics JSON records:
 
 - the source path, rows, and UTC range;
@@ -439,8 +551,12 @@ checkpoint per selected fold as `DIR/fold_XX.pt` and records its path under
 only output and the weights are discarded on exit.
 
 The target model for this project — the heteroscedastic network with a mean
-head, a variance head, and Gaussian NLL — is **not implemented yet**. Only the
-deterministic point-forecast baseline exists.
+head, a variance head, and Gaussian NLL — is fitted by
+`HeteroscedasticModel` in `mlp/heteroscedastic/model.py` (see above). It shares
+the save/load contract with `BaselineModel` but uses the format string
+`fi_energy.heteroscedastic_price_net`, so the two checkpoint kinds cannot be
+confused. It does not have a training script yet; `scripts/train_baseline.py`
+still trains only the deterministic baseline.
 
 ---
 

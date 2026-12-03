@@ -9,8 +9,6 @@ preprocessing attached so callers cannot apply the wrong statistics.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -19,14 +17,12 @@ import pyarrow as pa
 import torch
 
 from fi_energy.features.dataset import FEATURE_COLUMNS, TARGET_COLUMN
+from fi_energy.training.mlp._determinism import deterministic_training
 from fi_energy.training.mlp._validation import require_table
-from fi_energy.training.mlp.baseline.network import (
-    BaselineNeuralNetwork,
-    feature_matrix,
-    target_vector,
-)
+from fi_energy.training.mlp.baseline.network import BaselineNeuralNetwork
 from fi_energy.training.mlp.config import MLPConfig
 from fi_energy.training.mlp.dto import RegressionMetrics, TrainingHistory
+from fi_energy.training.mlp.tensors import feature_matrix, target_vector
 from fi_energy.training.scaling import ColumnStatistics, FeatureScaler
 
 __all__ = ["BaselineModel"]
@@ -106,7 +102,7 @@ class BaselineModel:
         train_targets = target_vector(training_table, target_column)
         validation_targets = target_vector(validation_table, target_column)
 
-        with _deterministic_training():
+        with deterministic_training():
             with torch.random.fork_rng(devices=[]):
                 torch.manual_seed(config.seed)
                 neural_network = BaselineNeuralNetwork(
@@ -300,15 +296,4 @@ class BaselineModel:
             train_rows=int(payload.get("train_rows", 0)),
             validation_rows=int(payload.get("validation_rows", 0)),
         )
-
-
-@contextmanager
-def _deterministic_training() -> Iterator[None]:
-    """Enables deterministic kernels for the duration of a training run."""
-    previous = torch.are_deterministic_algorithms_enabled()
-    torch.use_deterministic_algorithms(True)
-    try:
-        yield
-    finally:
-        torch.use_deterministic_algorithms(previous)
 

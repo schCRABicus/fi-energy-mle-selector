@@ -1,11 +1,11 @@
-"""The baseline network: definition, tensor conversion, and optimisation.
+"""The baseline network: definition and optimisation.
 
 ``BaselineNeuralNetwork`` is a fully connected ReLU regressor over already-standardised
-float tensors. The pyarrow-to-tensor helpers convert a table into those
-tensors, and ``BaselineNeuralNetwork._train`` runs the seeded optimisation loop with
-early stopping. The table-level fitting recipe — fitting the scaler, enforcing
-the leakage boundary, and bundling the result — lives on
-:class:`~fi_energy.training.mlp.baseline.model.BaselineModel`.
+float tensors. ``BaselineNeuralNetwork._train`` runs the seeded optimisation
+loop with early stopping. The table-level fitting recipe — fitting the scaler,
+enforcing the leakage boundary, and bundling the result — lives on
+:class:`~fi_energy.training.mlp.baseline.model.BaselineModel`, and the pyarrow
+conversions live in :mod:`fi_energy.training.mlp.tensors`.
 """
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ from __future__ import annotations
 import copy
 import math
 
-import pyarrow as pa
 import torch
 from torch import nn
 
@@ -24,43 +23,7 @@ from fi_energy.training.mlp._validation import (
 from fi_energy.training.mlp.config import DEFAULT_HIDDEN_SIZES, MLPConfig
 from fi_energy.training.mlp.dto import TrainingHistory
 
-__all__ = ["BaselineNeuralNetwork", "feature_matrix", "target_vector"]
-
-
-def feature_matrix(
-    table: pa.Table,
-    names: tuple[str, ...],
-) -> torch.Tensor:
-    """Returns a ``(rows, features)`` float32 tensor for ``names``."""
-    nulls = [name for name in names if table[name].null_count]
-    if nulls:
-        raise ValueError(
-            "Feature column(s) contain null values: " + ", ".join(nulls)
-        )
-    columns = [table[name].to_pylist() for name in names]
-    matrix = torch.tensor(columns, dtype=torch.float32).t().contiguous()
-    if not torch.isfinite(matrix).all():
-        raise ValueError("Feature values must all be finite.")
-    return matrix
-
-
-def target_vector(table: pa.Table, column: str) -> torch.Tensor:
-    """Returns a ``(rows, 1)`` float32 tensor for the target column."""
-    if not isinstance(column, str) or not column.strip():
-        raise ValueError("target_column must be a non-empty string.")
-    if column not in table.column_names:
-        raise ValueError(f"Target column {column!r} is missing.")
-    values = table[column]
-    if not pa.types.is_floating(values.type):
-        raise ValueError(
-            f"Target column {column!r} must be floating, got {values.type}."
-        )
-    if values.null_count:
-        raise ValueError(f"Target column {column!r} contains null values.")
-    target = torch.tensor(values.to_pylist(), dtype=torch.float32)
-    if not torch.isfinite(target).all():
-        raise ValueError(f"Target column {column!r} must be finite.")
-    return target.unsqueeze(1)
+__all__ = ["BaselineNeuralNetwork"]
 
 
 class BaselineNeuralNetwork(nn.Module):
