@@ -1,11 +1,12 @@
-"""Shared argument validation for the baseline MLP package."""
+"""Shared argument validation for the MLP package."""
 
 from __future__ import annotations
 
 import math
+import pyarrow as pa
 from collections.abc import Iterable
 
-__all__ = ["finite_float", "hidden_sizes", "positive_int"]
+__all__ = ["finite_float", "hidden_sizes", "positive_int", "require_table"]
 
 
 def positive_int(value: int, name: str) -> int:
@@ -50,3 +51,14 @@ def hidden_sizes(value: Iterable[int]) -> tuple[int, ...]:
     return tuple(
         positive_int(size, "hidden_sizes entry") for size in sizes
     )
+
+
+def require_table(table: pa.Table, label: str) -> None:
+    """Raises unless ``table`` is a non-empty pyarrow Table."""
+    if not isinstance(table, pa.Table):
+        raise TypeError(
+            f"The {label} table must be a pyarrow Table, got "
+            f"{type(table).__name__}."
+        )
+    if table.num_rows == 0:
+        raise ValueError(f"The {label} table has no rows.")

@@ -12,7 +12,6 @@ from fi_energy.training import (
     BaselineMLP,
     BaselineModel,
     MLPConfig,
-    fit_baseline_mlp,
 )
 
 TARGET = "target"
@@ -69,7 +68,7 @@ def test_fit_uses_training_statistics_only():
         [100.0, 200.0], [100.0, 200.0], [0.0, 1.0]
     )
 
-    fitted = fit_baseline_mlp(
+    fitted = BaselineMLP.fit(
         train,
         validation,
         config=small_config(max_epochs=5),
@@ -88,7 +87,7 @@ def test_training_beats_a_constant_baseline():
     train = regression_table(a_values[:90], b_values[:90], targets[:90])
     validation = regression_table(a_values[90:], b_values[90:], targets[90:])
 
-    fitted = fit_baseline_mlp(
+    fitted = BaselineMLP.fit(
         train,
         validation,
         config=small_config(
@@ -118,14 +117,14 @@ def test_training_is_deterministic_for_a_fixed_seed():
     validation = regression_table(a_values[40:], b_values[40:], targets[40:])
     config = small_config(max_epochs=40, patience=40)
 
-    first = fit_baseline_mlp(
+    first = BaselineMLP.fit(
         train,
         validation,
         config=config,
         feature_columns=("a", "b"),
         target_column=TARGET,
     )
-    second = fit_baseline_mlp(
+    second = BaselineMLP.fit(
         train,
         validation,
         config=config,
@@ -144,7 +143,7 @@ def test_fit_leaves_the_input_tables_unchanged():
     train_before = train.to_pydict()
     validation_before = validation.to_pydict()
 
-    fit_baseline_mlp(
+    BaselineMLP.fit(
         train,
         validation,
         config=small_config(max_epochs=5),
@@ -161,7 +160,7 @@ def test_history_records_the_best_epoch_and_stops_early():
     train = regression_table(a_values[:60], b_values[:60], targets[:60])
     validation = regression_table(a_values[60:], b_values[60:], targets[60:])
 
-    fitted = fit_baseline_mlp(
+    fitted = BaselineMLP.fit(
         train,
         validation,
         config=small_config(max_epochs=60, patience=5),
@@ -188,7 +187,7 @@ def test_zero_variance_feature_becomes_a_zero_column_and_still_trains():
     )
     validation = train.slice(0, 5)
 
-    fitted = fit_baseline_mlp(
+    fitted = BaselineMLP.fit(
         train,
         validation,
         config=small_config(max_epochs=10),
@@ -205,7 +204,7 @@ def test_fitted_model_serialises_to_json():
     a_values, b_values, targets = linear_data(50)
     train = regression_table(a_values[:40], b_values[:40], targets[:40])
     validation = regression_table(a_values[40:], b_values[40:], targets[40:])
-    fitted = fit_baseline_mlp(
+    fitted = BaselineMLP.fit(
         train,
         validation,
         config=small_config(max_epochs=5),
@@ -228,28 +227,28 @@ def test_fit_rejects_bad_tables_and_columns():
     table = regression_table([0.0, 1.0], [0.0, 1.0], [0.0, 1.0])
 
     with pytest.raises(ValueError, match="no rows"):
-        fit_baseline_mlp(
+        BaselineMLP.fit(
             empty,
             table,
             feature_columns=("a", "b"),
             target_column=TARGET,
         )
     with pytest.raises(ValueError, match="missing"):
-        fit_baseline_mlp(
+        BaselineMLP.fit(
             table,
             table,
             feature_columns=("a", "missing"),
             target_column=TARGET,
         )
     with pytest.raises(ValueError, match="missing"):
-        fit_baseline_mlp(
+        BaselineMLP.fit(
             table,
             table,
             feature_columns=("a", "b"),
             target_column="missing",
         )
     with pytest.raises(TypeError, match="pyarrow Table"):
-        fit_baseline_mlp(  # type: ignore[arg-type]
+        BaselineMLP.fit(  # type: ignore[arg-type]
             table.to_pydict(),
             table,
             feature_columns=("a", "b"),
@@ -270,7 +269,7 @@ def test_fit_rejects_non_finite_and_non_floating_targets():
     nan_feature = regression_table([0.0, math.nan], [0.0, 1.0], [0.0, 1.0])
 
     with pytest.raises(ValueError, match="finite"):
-        fit_baseline_mlp(
+        BaselineMLP.fit(
             base,
             nan_target,
             config=small_config(max_epochs=2),
@@ -278,7 +277,7 @@ def test_fit_rejects_non_finite_and_non_floating_targets():
             target_column=TARGET,
         )
     with pytest.raises(ValueError, match="floating"):
-        fit_baseline_mlp(
+        BaselineMLP.fit(
             base,
             integer_target,
             config=small_config(max_epochs=2),
@@ -286,7 +285,7 @@ def test_fit_rejects_non_finite_and_non_floating_targets():
             target_column=TARGET,
         )
     with pytest.raises(ValueError, match="finite"):
-        fit_baseline_mlp(
+        BaselineMLP.fit(
             base,
             nan_feature,
             config=small_config(max_epochs=2),
@@ -299,7 +298,7 @@ def test_predict_rejects_tables_missing_a_fitted_column():
     a_values, b_values, targets = linear_data(30)
     train = regression_table(a_values[:20], b_values[:20], targets[:20])
     validation = regression_table(a_values[20:], b_values[20:], targets[20:])
-    fitted = fit_baseline_mlp(
+    fitted = BaselineMLP.fit(
         train,
         validation,
         config=small_config(max_epochs=2),
@@ -317,7 +316,7 @@ def test_checkpoint_round_trip_preserves_the_fitted_model(tmp_path):
     a_values, b_values, targets = linear_data(50)
     train = regression_table(a_values[:40], b_values[:40], targets[:40])
     validation = regression_table(a_values[40:], b_values[40:], targets[40:])
-    fitted = fit_baseline_mlp(
+    fitted = BaselineMLP.fit(
         train,
         validation,
         config=small_config(max_epochs=5),

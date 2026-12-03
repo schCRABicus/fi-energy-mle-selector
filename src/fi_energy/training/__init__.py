@@ -6,7 +6,6 @@ from fi_energy.training.mlp import (
     MLPConfig,
     RegressionMetrics,
     TrainingHistory,
-    fit_baseline_mlp,
 )
 from fi_energy.training.scaling import (
     ColumnStatistics,
@@ -50,7 +49,6 @@ __all__ = [
     "assign_splits",
     "build_folds",
     "development_table",
-    "fit_baseline_mlp",
     "fold_tables",
     "holdout_table",
     "select_window",

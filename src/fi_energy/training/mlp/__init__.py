@@ -1,29 +1,22 @@
-"""The deterministic PyTorch MLP baseline.
+"""The deterministic PyTorch MLP family.
 
-The package separates four concerns:
-
-``config``
-    Hyperparameters (``MLPConfig``).
-``network``
-    The network definition (``BaselineMLP``).
-``dto``
-    Result records (``TrainingHistory``, ``RegressionMetrics``) and the fitted
-    ``BaselineModel``.
-``trainer``
-    Scaling, seeding, optimisation, and early stopping (``fit_baseline_mlp``).
-
-See ``src/fi_energy/training/README.md`` for the glossary, the fold diagram,
-and the implementation walkthrough.
+Shared vocabulary lives here: ``config`` holds ``MLPConfig``, ``dto`` holds the
+``TrainingHistory`` and ``RegressionMetrics`` records, and ``_validation``
+holds the argument validators. The concrete baseline lives in the
+:mod:`fi_energy.training.mlp.baseline` subpackage, whose ``network`` module
+holds the network definition, tensor conversion, and training algorithm, and
+whose ``model`` module holds the fitted ``BaselineModel``. This package
+re-exports everything so callers keep importing from ``fi_energy.training``.
 """
 
-from fi_energy.training.mlp.config import DEFAULT_HIDDEN_SIZES, MLPConfig
-from fi_energy.training.mlp.dto import (
+from fi_energy.training.mlp.baseline import (
+    DEFAULT_HIDDEN_SIZES,
+    BaselineMLP,
     BaselineModel,
+    MLPConfig,
     RegressionMetrics,
     TrainingHistory,
 )
-from fi_energy.training.mlp.network import BaselineMLP
-from fi_energy.training.mlp.trainer import fit_baseline_mlp
 
 __all__ = [
     "DEFAULT_HIDDEN_SIZES",
@@ -32,5 +25,4 @@ __all__ = [
     "MLPConfig",
     "RegressionMetrics",
     "TrainingHistory",
-    "fit_baseline_mlp",
 ]

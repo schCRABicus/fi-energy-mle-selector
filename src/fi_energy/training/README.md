@@ -20,19 +20,19 @@ algorithm, the metrics, and how to reproduce the results.
 | --- | --- |
 | `splits.py` | `TimeSplitSpec`, `SplitFold`, `DEFAULT_SPLIT`, `build_folds`, `fold_tables`, role assignment |
 | `scaling.py` | `ColumnStatistics`, `FeatureScaler` — training-only standardisation |
-| `mlp/config.py` | `MLPConfig` — hyperparameters and their validation |
-| `mlp/network.py` | `BaselineMLP` — the network definition |
-| `mlp/dto.py` | `TrainingHistory`, `RegressionMetrics`, `BaselineModel` — result objects, plus `BaselineModel.save` / `load` |
-| `mlp/tensors.py` | pyarrow Table → PyTorch tensor conversion and finiteness checks |
-| `mlp/trainer.py` | `fit_baseline_mlp` — the training algorithm and early stopping |
-| `mlp/__init__.py` | Public baseline exports |
+| `mlp/config.py` | `MLPConfig` — shared hyperparameters and their validation |
+| `mlp/dto.py` | `TrainingHistory`, `RegressionMetrics` — shared result records |
 | `mlp/_validation.py` | Shared argument validators (internal) |
+| `mlp/baseline/network.py` | The baseline network domain: `BaselineMLP` (with the `fit` classmethod), pyarrow → tensor conversion |
+| `mlp/baseline/model.py` | `BaselineModel` — fitted result with `predict`, `evaluate`, `save`, `load` |
+| `mlp/baseline/__init__.py` | Public baseline exports |
+| `mlp/__init__.py` | Re-exports the MLP family so `fi_energy.training` stays stable |
 
 The package is re-exported from `fi_energy.training`, so callers normally
 import from the package root:
 
 ```python
-from fi_energy.training import MLPConfig, fit_baseline_mlp, fold_tables
+from fi_energy.training import BaselineMLP, MLPConfig, fold_tables
 ```
 
 ---
@@ -83,7 +83,7 @@ them would make the hierarchy ambiguous.
 
 | Term | Meaning in this project |
 | --- | --- |
-| **Fit** | Estimate a model's parameters from data. `fit_baseline_mlp` means "train the baseline MLP": learn its weights, and the scaler's statistics, from the training rows. |
+| **Fit** | Estimate a model's parameters from data. `BaselineMLP.fit` means "train the baseline MLP": learn its weights, and the scaler's statistics, from the training rows. |
 | **Checkpoint** | A `.pt` file holding a fitted model's weights plus the scaler, feature list, configuration, and history — enough to reload and predict without training again. |
 | **Baseline** | A deliberately simple reference model. It gives later models a floor to beat; here, a small learned MLP trained with MSE. |
 | **Naive baseline** | A non-learned predictor, such as "always predict the training mean". The script computes one per fold as a sanity floor; it is not the same object as the baseline MLP. |
@@ -190,23 +190,23 @@ Module dependencies:
 
 ```mermaid
 flowchart LR
-    trainer["trainer.py"] --> config["config.py"]
-    trainer --> network["network.py"]
-    trainer --> dto["dto.py"]
-    trainer --> tensors["tensors.py"]
-    trainer --> scaling["../scaling.py"]
-    dto --> network
-    dto --> tensors
-    network --> config
-    network --> validation["_validation.py"]
-    config --> validation
+    config["config.py"] --> validation["_validation.py"]
+    network["baseline/network.py"] --> config
+    network --> validation
+    network --> dto["dto.py"]
+    network --> scaling["../scaling.py"]
+    network -.->|lazy, avoids cycle| model["baseline/model.py"]
+    model --> network
+    model --> config
+    model --> dto
+    model --> scaling
 ```
 
 ---
 
 ## Training algorithm
 
-`fit_baseline_mlp(training_table, validation_table, config=...)`:
+`BaselineMLP.fit(training_table, validation_table, config=...)`:
 
 1. **Validate** both tables: non-empty pyarrow Tables, floating columns, no
    nulls, no NaN/inf.
@@ -379,11 +379,11 @@ Programmatic use:
 ```python
 import pyarrow.parquet as pq
 
-from fi_energy.training import MLPConfig, fit_baseline_mlp, fold_tables
+from fi_energy.training import BaselineMLP, MLPConfig, fold_tables
 
 dataset = pq.read_table("data/3y/dataset/hourly_dataset.parquet")
 training, validation = fold_tables(dataset, 1)
-fitted = fit_baseline_mlp(training, validation, config=MLPConfig())
+fitted = BaselineMLP.fit(training, validation, config=MLPConfig())
 metrics = fitted.evaluate(validation)
 
 print(metrics.rmse, metrics.mae)
@@ -406,7 +406,7 @@ The metrics JSON records:
 
 ## Model weights and persistence
 
-`fit_baseline_mlp` returns a `BaselineModel` that holds the trained network in
+`BaselineMLP.fit` returns a `BaselineModel` that holds the trained network in
 memory. Weights and biases are ordinary PyTorch parameters:
 
 ```python
