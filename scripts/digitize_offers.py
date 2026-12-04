@@ -19,7 +19,8 @@ from fi_energy.contracts import (
 )
 from fi_energy.datasets.http_client import HttpClient
 
-ROOT = Path(__file__).resolve().parents[1]
+from _cli import ROOT, display
+
 
 DEFAULT_OUTPUT = ROOT / "configs" / "offers.json"
 DEFAULT_POSTAL_CODE = "00100"
@@ -87,7 +88,7 @@ def parse_args() -> argparse.Namespace:
         "--output",
         type=Path,
         default=DEFAULT_OUTPUT,
-        help=f"Output JSON path (default: {_display(DEFAULT_OUTPUT)}).",
+        help=f"Output JSON path (default: {display(DEFAULT_OUTPUT)}).",
     )
     parser.add_argument(
         "--postal-code",
@@ -138,7 +139,7 @@ def main() -> int:
         f"offers    {len(catalog.offers)} ({summary})",
         flush=True,
     )
-    print(f"wrote     {_display(output_path)}", flush=True)
+    print(f"wrote     {display(output_path)}", flush=True)
     return 0
 
 
@@ -181,13 +182,6 @@ def _parse_retrieved_at(value: str | None) -> datetime:
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise SystemExit("--retrieved-at must include a timezone.")
     return parsed.astimezone(UTC)
-
-
-def _display(path: Path) -> str:
-    try:
-        return str(path.resolve().relative_to(ROOT))
-    except ValueError:
-        return str(path)
 
 
 if __name__ == "__main__":

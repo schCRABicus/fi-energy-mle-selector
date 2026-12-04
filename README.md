@@ -41,7 +41,7 @@ $$\mathcal{L}_{\text{NLL}}(\theta) = \frac{1}{N} \sum_{t=1}^{N} \left( \frac{\bi
 │       ├── profiles/         # Standard Finnish household hourly load profiles
 │       └── contracts/        # Offer domain model, sahkonhinta.fi adapter, annual cost calculators
 ├── tests/            # Offline unit tests and live API integration tests
-├── scripts/          # Reproducible pipelines (Phase 1 data, Phase 2 features/dataset/splits, baseline training, offers)
+├── scripts/          # Reproducible pipelines (Phase 1 data, Phase 2 features/dataset/splits, baseline training, offers); shared CLI helpers in `_cli.py`
 ├── configs/          # Retail offer catalog
 ├── data/             # Hourly datasets, feature tables, and manifests (git-ignored)
 ├── pyproject.toml    # Project metadata, dependencies, packaging, pytest configuration
@@ -375,7 +375,7 @@ The 14 plan checks recorded in `split_plan.json` confirm that every row is assig
 
 #### Baseline MLP (PyTorch)
 
-The baseline lives in [`src/fi_energy/training/mlp/baseline/`](src/fi_energy/training/mlp/baseline/), organised by domain: `network.py` holds the network definition (`BaselineNeuralNetwork`) and the optimisation loop, while `model.py` holds the fitted estimator `BaselineModel` (whose `fit` classmethod trains it). The shared `MLPConfig`, the `TrainingHistory` / `RegressionMetrics` / `DistributionMetrics` records, the pyarrow-to-tensor conversions, and the deterministic-training context manager live one level up in [`src/fi_energy/training/mlp/`](src/fi_energy/training/mlp/) so every MLP variant reuses them. It is a fully connected ReLU network (default 64 → 32 → 1) trained with `nn.MSELoss()` and Adam. `BaselineModel.fit(training, validation, config=...)` fits a `FeatureScaler` on the training rows only, standardises both tables with those frozen statistics, and trains on the training rows while the validation month drives early stopping; the weights from the best validation epoch are restored. The target stays in c/kWh, so `BaselineModel.evaluate` reports RMSE and MAE directly.
+The baseline lives in [`src/fi_energy/training/mlp/baseline/`](src/fi_energy/training/mlp/baseline/), organised by domain: `network.py` holds the network definition (`BaselineNeuralNetwork`), while `model.py` holds the fitted estimator `BaselineModel` (whose `fit` classmethod trains it). `BaselineModel` and `HeteroscedasticModel` both subclass `MLPEstimator` in [`src/fi_energy/training/mlp/estimator.py`](src/fi_energy/training/mlp/estimator.py), which owns the shared fitting recipe, the seeded Adam loop with early stopping (`train_network`), and checkpoint save/load. The shared `MLPConfig`, the `TrainingHistory` / `RegressionMetrics` / `DistributionMetrics` records, the pyarrow-to-tensor conversions, and the deterministic-training context manager live one level up in [`src/fi_energy/training/mlp/`](src/fi_energy/training/mlp/) so every MLP variant reuses them. It is a fully connected ReLU network (default 64 → 32 → 1) trained with `nn.MSELoss()` and Adam. `BaselineModel.fit(training, validation, config=...)` fits a `FeatureScaler` on the training rows only, standardises both tables with those frozen statistics, and trains on the training rows while the validation month drives early stopping; the weights from the best validation epoch are restored. The target stays in c/kWh, so `BaselineModel.evaluate` reports RMSE and MAE directly.
 
 Determinism comes from four choices: CPU-only execution, seeded weight initialisation, a seeded per-epoch shuffle order, and `torch.use_deterministic_algorithms(True)` while the network trains. Two calls with the same tables and `MLPConfig` therefore produce identical weights and losses. The config carries the hidden widths, learning rate, batch size, epoch cap, patience, `min_delta`, weight decay, dropout, and seed.
 
@@ -406,11 +406,13 @@ See [`src/fi_energy/training/README.md`](src/fi_energy/training/README.md) for t
 
 [`src/fi_energy/training/mlp/heteroscedastic/network.py`](src/fi_energy/training/mlp/heteroscedastic/network.py) defines `HeteroscedasticPriceNet`, the probabilistic model this project is built around. A shared ReLU trunk splits into two linear heads; `forward` returns `(mean, variance)` per row, with `variance = Softplus(variance_head) + 1e-4` so the variance is always strictly positive and never below the floor. The custom `gaussian_nll_loss(mean, variance, target)` is the mean of `0.5 * ((y − μ)² / σ² + ln σ²)`, the negative log-likelihood of `y ~ N(μ(x), σ²(x))` up to a constant. The network and loss are exported from `fi_energy.training`.
 
-`HeteroscedasticModel` (in `src/fi_energy/training/mlp/heteroscedastic/model.py`) is the fitted analogue of `BaselineModel`. `HeteroscedasticModel.fit(training, validation, config=...)` fits the scaler on the training rows only, trains the network with Adam against Gaussian NLL, early-stops on the validation NLL, and restores the best epoch's weights. `predict` returns `(mean, variance)`, and `evaluate` returns a `DistributionMetrics` record with NLL, RMSE, MAE, and the predicted moments. Checkpoints use the format `fi_energy.heteroscedastic_price_net`.
+`HeteroscedasticModel` (in `src/fi_energy/training/mlp/heteroscedastic/model.py`) is the fitted analogue of `BaselineModel`. `HeteroscedasticModel.fit(training, validation, config=...)` fits the scaler on the training rows only, standardises the target with the training mean and standard deviation (stored as `target_statistics`), trains the network with Adam against Gaussian NLL, early-stops on the validation NLL, and restores the best epoch's weights. `predict` maps the moments back to c/kWh and (c/kWh)², and `evaluate` returns a `DistributionMetrics` record with NLL, RMSE, MAE, and the predicted moments, all in c/kWh. Because the network sees a standardised target, the `1e-4` variance floor is `1e-4 · σ_target²` in (c/kWh)² instead of a fixed 0.01 c/kWh standard deviation. Checkpoints use the format `fi_energy.heteroscedastic_price_net`, version 2; version 1 checkpoints (raw target) are rejected.
 
 To stop the variance head memorising noise across the 24 features, the network applies dropout (`0.1`) after every hidden ReLU and `fit` defaults Adam to weight decay `1e-4`; an explicit `MLPConfig` overrides both. The deterministic baseline keeps both at `0`, so its results are unchanged.
 
 #### Three-tier feature ablation
+
+> The numbers in this section were produced before the heteroscedastic model standardised its target. Re-run `scripts/ablate_features.py` before relying on the NLL comparison; the variance-head overconfidence described below is the failure that change targets.
 
 [`src/fi_energy/features/ablation.py`](src/fi_energy/features/ablation.py) defines three nested feature sets and the deterministic expansion used by `scripts/ablate_features.py`:
 
@@ -537,7 +539,7 @@ The model is deliberately simple and documented rather than fitted:
 
 - Household and hot-water load follow local `Europe/Helsinki` wall-clock shapes with a modest morning rise, a pronounced evening peak, and a low overnight base; weekends start later and stay flatter. Household load carries a ±12% seasonal lighting term and hot water ±6%.
 - Space heating is proportional to `max(0, 17 °C − T)` after a six-hour trailing mean of `helsinki_temperature_c`, so the house responds to real weather while the apartment does not. On the 3-year window the house's January mean is 4.0× its July mean; the apartment's ratio is 1.27.
-- Every component is scaled so a fully covered UTC calendar year totals its target kWh; interior gaps from the complete-case dataset are absorbed by scaling up the remaining hours. A partial year at the window edge is scaled in proportion to the hours it contributes (2023 and 2026 in the current build).
+- Every component is scaled so a fully covered UTC calendar year totals its target kWh; interior gaps from the complete-case dataset are absorbed by scaling up the remaining hours. A partial year at the window edge gets the share of the annual target that the same calendar span (month, day, hour) holds in the fully covered years, so a December-only edge year is scaled to a winter share, not to a flat share by hours (2023 and 2026 in the current build). If no year is fully covered, the builder falls back to the share by hours.
 - The builder rejects missing/null temperature values, non-hourly or unsorted timestamps, and any profile whose raw component sums to zero. The returned checks confirm preserved timestamps, no nulls/NaN/infinities, non-negative consumption, and met annual targets.
 
 `profile_table(build, key)` extracts one profile as `timestamp_utc` + `hourly_kwh` for the Phase 4 cost calculators. `profile_annual_totals(build)` reports the realised energy per profile and calendar year. The current build keeps each full year at exactly 2,500 / 18,000 kWh and records every total in `manifest.json`.
@@ -558,13 +560,13 @@ The script fetches `/api/productlist/{postal_code}` (or reads a saved payload) a
 
 [`src/fi_energy/contracts/costs/`](src/fi_energy/contracts/costs/) turns an offer plus a household load profile into an expected annual cost and its standard deviation. The package separates validated inputs (`CostInputs`), output models (`ContractCost`, `MonthlyContractCost`), and billing helpers. The [`costs/calculator/`](src/fi_energy/contracts/costs/calculator/) subpackage holds the `ContractCostCalculator` interface and one implementation per pricing model — `FixedAnnualCostCalculator`, `SpotAnnualCostCalculator`, and `HybridAnnualCostCalculator` — plus `AnnualContractCostCalculator`, which dispatches on `offer.pricing_model`.
 
-The load table carries `timestamp_utc` and `hourly_kwh`; spot and hybrid calculations also take a `spot_prices` table with `spot_price_c_kwh` and an optional `spot_price_std_c_kwh`, aligned one-to-one with the load rows. Spot prices must be on the same VAT basis as the offer; the shipped catalog is VAT-inclusive.
+The load table carries `timestamp_utc` and `hourly_kwh`; spot and hybrid calculations also take a `spot_prices` table with `spot_price_c_kwh` and an optional `spot_price_std_c_kwh`, aligned one-to-one with the load rows. The model and dataset prices are VAT-exclusive, while the shipped catalog is VAT-inclusive, so pass model prices through `add_fi_vat(spot_table)` first. It applies the Finnish electricity VAT for each hour's local Helsinki date (24%; 10% from 2022-12-01 to 2023-04-30; 25.5% from 2024-09-01) to both `spot_price_c_kwh` and `spot_price_std_c_kwh`. The calculators reject offers with `vat_included = false`.
 
-| Function | Pricing model | Annual cost | Standard deviation |
+| Calculator | Pricing model | Annual cost | Standard deviation |
 | --- | --- | --- | --- |
-| `fixed_annual_cost` | `fixed` / `wind_fixed` | `Σ_m fee + rate × kWh / 100` | `0` |
-| `spot_annual_cost` | `spot` / `wind_spot` | `Σ_m fee + Σ q_t(μ_t + margin) / 100` | `sqrt(Σ (q_t σ_t / 100)²)` |
-| `hybrid_annual_cost` | `hybrid` | `Σ_m [fee + (base + adjustment_m) × Q_m / 100]` | Propagates hourly `σ_t`; the monthly adjustment is clipped exactly when a cap is present |
+| `FixedAnnualCostCalculator` | `fixed` / `wind_fixed` | `Σ_m fee + rate × kWh / 100` | `0` |
+| `SpotAnnualCostCalculator` | `spot` / `wind_spot` | `Σ_m fee + Σ q_t(μ_t + margin) / 100` | `sqrt(Σ_{s,t} w_s ρ^{\|s−t\|} w_t)` with `w_t = q_t σ_t / 100` |
+| `HybridAnnualCostCalculator` | `hybrid` | `Σ_m [fee + (base + adjustment_m) × Q_m / 100]` | Propagates hourly `σ_t`; the monthly adjustment is clipped exactly when a cap is present |
 
 The hybrid adjustment is
 
@@ -577,22 +579,20 @@ adjustment_m = clip(
 
 Calendar months are UTC months, matching the dataset and chronological split, and the monthly fee is charged once per distinct month in the load table, so a full UTC year carries 12 fees. `ContractCost` keeps the annual aggregates (`monthly_fees_eur`, `expected_energy_eur`, `std_energy_eur`) alongside the monthly rows; `expected_eur` adds the two expected components and `std_eur` is the annual uncertainty. Each `MonthlyContractCost` keeps that month's fee (`monthly_fee_eur`) and energy charge separate, with `expected_bill_eur` combining them.
 
+Hourly forecast errors are not independent: a model that misses one hour tends to miss the next ones too. The calculators model the standardised errors as AR(1) with lag-one autocorrelation `ρ` (`error_autocorrelation`, default `0`, which recovers the independent-hours formula). Estimate `ρ` from validation residuals `(y − μ) / σ` with `estimate_error_autocorrelation(residuals, timestamps)`. The spot standard deviation applies `ρ` across the whole year. The hybrid adjustment weights sum to zero within each month, so `ρ` is applied inside each month and months are combined as independent.
+
 ```python
-from fi_energy.contracts import (
-    AnnualContractCostCalculator,
-    CostInputs,
-    load_offer_catalog,
-)
+from fi_energy.contracts import add_fi_vat, annual_contract_cost, load_offer_catalog
 
 catalog = load_offer_catalog("configs/offers.json")
-inputs = CostInputs.from_tables(load_table, spot_table)
-cost = AnnualContractCostCalculator().calculate(offer, inputs)
+spot_table = add_fi_vat(model_price_table)
+cost = annual_contract_cost(offer, load_table, spot_table, error_autocorrelation=rho)
 print(cost.expected_eur, cost.std_eur, cost.monthly)
 ```
 
-The module-level `annual_contract_cost`, `fixed_annual_cost`, `spot_annual_cost`, and `hybrid_annual_cost` functions are thin wrappers around the same calculator classes.
+`annual_contract_cost` builds `CostInputs` and dispatches on `offer.pricing_model` through `AnnualContractCostCalculator`; the per-model calculator classes can also be used directly.
 
-The calculators are pure: they do not fit a model, choose a contract, or convert VAT. `spot_table` is the caller's forecast or realized price path; the Phase 4 ranking across risk-aversion weights is still to come.
+The calculators are pure: they do not fit a model or choose a contract. `spot_table` is the caller's forecast or realized price path. A fair backtest uses only inputs known at contract start (see `TODO.md`), and the offer catalog is a single snapshot from its retrieval date, not the offers available when the holdout year began. `spot_table` is the caller's forecast or realized price path; the Phase 4 ranking across risk-aversion weights is still to come.
 
 
 ### 5. Add a new fetcher

@@ -197,6 +197,14 @@ def test_missing_target_column_is_rejected():
         build_training_dataset(source)
 
 
+def test_missing_hour_is_rejected_instead_of_shifting_the_target():
+    source = make_source()
+    gapped = pa.concat_tables([source.slice(0, 100), source.slice(101)])
+
+    with pytest.raises(ValueError, match="consecutive hours"):
+        build_training_dataset(gapped)
+
+
 def test_all_incomplete_rows_raise():
     source = make_source(rows=80)
     # Only 80 rows; the first 72 have null rolling windows and the last has no

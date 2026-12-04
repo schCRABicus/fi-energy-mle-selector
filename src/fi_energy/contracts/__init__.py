@@ -2,6 +2,7 @@
 
 from fi_energy.contracts.costs import (
     CONTRACT_TIMEZONE,
+    FI_ELECTRICITY_VAT_RATES,
     LOAD_KWH_COLUMN,
     SPOT_PRICE_COLUMN,
     SPOT_PRICE_STD_COLUMN,
@@ -16,10 +17,11 @@ from fi_energy.contracts.costs import (
     MonthlyCostCalculator,
     SpotAnnualCostCalculator,
     SpotPriceHour,
+    add_fi_vat,
     annual_contract_cost,
-    fixed_annual_cost,
-    hybrid_annual_cost,
-    spot_annual_cost,
+    correlated_variance,
+    estimate_error_autocorrelation,
+    fi_electricity_vat_rate,
 )
 from fi_energy.contracts.offers import (
     CatalogSource,
@@ -48,6 +50,7 @@ from fi_energy.contracts.sahkonhinta import (
 
 __all__ = [
     "CONTRACT_TIMEZONE",
+    "FI_ELECTRICITY_VAT_RATES",
     "LOAD_KWH_COLUMN",
     "SPOT_PRICE_COLUMN",
     "SPOT_PRICE_STD_COLUMN",
@@ -68,10 +71,11 @@ __all__ = [
     "MonthlyCostCalculator",
     "SpotAnnualCostCalculator",
     "SpotPriceHour",
+    "add_fi_vat",
     "annual_contract_cost",
-    "fixed_annual_cost",
-    "hybrid_annual_cost",
-    "spot_annual_cost",
+    "correlated_variance",
+    "estimate_error_autocorrelation",
+    "fi_electricity_vat_rate",
     "OfferCatalog",
     "OfferCategory",
     "OfferPricing",

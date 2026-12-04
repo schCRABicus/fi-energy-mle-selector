@@ -211,8 +211,11 @@ def build_load_profile_table(
 
     Each component follows a local-time daily shape and is scaled so that a
     fully covered calendar year totals its target energy, even when interior
-    hours are missing. A partial year at the window edge is scaled in
-    proportion to the hours it contributes. Space heating is
+    hours are missing. A partial year at the window edge gets the share of
+    the target that the fully covered years spend on the same calendar span,
+    so a year that stops before December does not absorb December's heating
+    (it falls back to the share of hours when no year is fully covered).
+    Space heating is
     proportional to ``max(0, 17 °C - T)`` after a six-hour trailing mean of the
     outdoor temperature, so it never uses future weather. The result contains
     no nulls, NaNs, infinities, or negative values, and the returned checks
@@ -253,42 +256,28 @@ def build_load_profile_table(
     ]
 
     columns: dict[str, pa.Array] = {}
+    expected: dict[str, dict[int, float]] = {}
     for profile in profiles:
         components: list[list[float]] = []
-        if profile.household_kwh:
-            components.append(
-                _scale_component(
-                    household_raw,
-                    years,
-                    year_hours,
-                    covered,
-                    profile.household_kwh,
-                )
+        profile_targets: dict[int, float] = defaultdict(float)
+        for raw, kwh in (
+            (household_raw, profile.household_kwh),
+            (hot_water_raw, profile.hot_water_kwh),
+            (heating_raw, profile.space_heating_kwh),
+        ):
+            if not kwh:
+                continue
+            targets = _component_targets(
+                raw, timestamps, years, year_hours, covered, kwh
             )
-        if profile.hot_water_kwh:
-            components.append(
-                _scale_component(
-                    hot_water_raw,
-                    years,
-                    year_hours,
-                    covered,
-                    profile.hot_water_kwh,
-                )
-            )
-        if profile.space_heating_kwh:
-            components.append(
-                _scale_component(
-                    heating_raw,
-                    years,
-                    year_hours,
-                    covered,
-                    profile.space_heating_kwh,
-                )
-            )
+            components.append(_scale_component(raw, years, targets, kwh))
+            for year, target in targets.items():
+                profile_targets[year] += target
         values = [
             sum(parts) for parts in zip(*components, strict=True)
         ]
         columns[profile.column] = pa.array(values, type=_FLOAT32)
+        expected[profile.key] = dict(profile_targets)
 
     table = pa.Table.from_arrays(
         [source[TIMESTAMP_COLUMN], *columns.values()],
@@ -301,7 +290,7 @@ def build_load_profile_table(
         "profiles_complete": _profiles_complete(table, profiles),
         "profiles_non_negative": _profiles_non_negative(table, profiles),
         "annual_targets_met": _annual_targets_met(
-            table, profiles, years, year_hours, covered
+            table, profiles, years, expected
         ),
     }
     if not all(checks.values()):
@@ -433,15 +422,58 @@ def _year_is_covered(timestamps: list[datetime], year: int) -> bool:
     )
 
 
-def _target_kwh(
-    annual_kwh: float,
-    year: int,
+def _component_targets(
+    raw: list[float],
+    timestamps: list[datetime],
+    years: list[int],
     year_hours: dict[int, int],
     covered: dict[int, bool],
-) -> float:
-    if covered[year]:
-        return annual_kwh
-    return annual_kwh * year_hours[year] / _hours_in_year(year)
+    annual_kwh: float,
+) -> dict[int, float]:
+    """
+    Returns the kWh one component must total in each UTC year of the window.
+
+    A fully covered year gets ``annual_kwh``. A partial year gets the share
+    of ``annual_kwh`` that the fully covered years spend on the same calendar
+    span, so a window that stops before December keeps December's heating out
+    of the remaining months. Without a fully covered year the share falls back
+    to the fraction of hours present.
+    """
+    full_years = [year for year, is_full in covered.items() if is_full]
+    targets: dict[int, float] = {}
+    for year in year_hours:
+        if covered[year]:
+            targets[year] = annual_kwh
+            continue
+        if not full_years:
+            targets[year] = annual_kwh * year_hours[year] / _hours_in_year(year)
+            continue
+        present = [
+            _calendar_key(timestamp)
+            for timestamp, item_year in zip(timestamps, years, strict=True)
+            if item_year == year
+        ]
+        first, last = min(present), max(present)
+        shares = []
+        for full_year in full_years:
+            in_year = [
+                (value, _calendar_key(timestamp))
+                for value, timestamp, item_year in zip(
+                    raw, timestamps, years, strict=True
+                )
+                if item_year == full_year
+            ]
+            total = math.fsum(value for value, _ in in_year)
+            span = math.fsum(
+                value for value, key in in_year if first <= key <= last
+            )
+            shares.append(span / total if total > 0.0 else 0.0)
+        targets[year] = annual_kwh * math.fsum(shares) / len(shares)
+    return targets
+
+
+def _calendar_key(timestamp: datetime) -> tuple[int, int, int]:
+    return (timestamp.month, timestamp.day, timestamp.hour)
 
 
 def _seasonal_factor(moment: datetime, amplitude: float) -> float:
@@ -487,8 +519,7 @@ def _smoothed_temperatures(
 def _scale_component(
     raw: list[float],
     years: list[int],
-    year_hours: dict[int, int],
-    covered: dict[int, bool],
+    targets: dict[int, float],
     target_kwh: float,
 ) -> list[float]:
     totals: dict[int, float] = defaultdict(float)
@@ -502,8 +533,7 @@ def _scale_component(
                 f"{year}: the raw shape sums to zero. Include hours with "
                 "heating demand or select a different component."
             )
-        target = _target_kwh(target_kwh, year, year_hours, covered)
-        factors[year] = target / total
+        factors[year] = targets[year] / total
     return [
         value * factors[year]
         for value, year in zip(raw, years, strict=True)
@@ -539,8 +569,7 @@ def _annual_targets_met(
     table: pa.Table,
     profiles: tuple[LoadProfileSpec, ...],
     years: list[int],
-    year_hours: dict[int, int],
-    covered: dict[int, bool],
+    expected: dict[str, dict[int, float]],
 ) -> bool:
     for profile in profiles:
         sums: dict[int, float] = defaultdict(float)
@@ -549,9 +578,7 @@ def _annual_targets_met(
         ):
             sums[year] += value
         for year, total in sums.items():
-            target = _target_kwh(
-                profile.annual_kwh, year, year_hours, covered
-            )
+            target = expected[profile.key][year]
             if abs(total - target) > _ANNUAL_TOLERANCE_KWH:
                 return False
     return True

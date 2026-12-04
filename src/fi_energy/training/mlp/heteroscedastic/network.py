@@ -5,15 +5,12 @@ conditional variance for every row. The two outputs are the parameters of the
 Gaussian likelihood described in the project README, and
 ``gaussian_nll_loss`` scores them against the target.
 
-The network defines the architecture, the loss, and the seeded optimisation
-loop. The table-level fitting recipe (scaler, leakage boundary, provenance)
-lives on the ``HeteroscedasticModel`` estimator.
+The network defines the architecture and the loss. The table-level fitting
+recipe (scaler, target standardisation, leakage boundary, provenance) lives on
+the ``HeteroscedasticModel`` estimator.
 """
 
 from __future__ import annotations
-
-import copy
-import math
 
 import torch
 from torch import nn
@@ -23,8 +20,7 @@ from fi_energy.training.mlp._validation import (
     hidden_sizes as _hidden_sizes,
     positive_int,
 )
-from fi_energy.training.mlp.config import DEFAULT_HIDDEN_SIZES, MLPConfig
-from fi_energy.training.mlp.dto import TrainingHistory
+from fi_energy.training.mlp.config import DEFAULT_HIDDEN_SIZES
 
 __all__ = [
     "DEFAULT_DROPOUT",
@@ -37,7 +33,12 @@ DEFAULT_DROPOUT = 0.1
 """The dropout probability of the regularised trunk by default."""
 
 VARIANCE_FLOOR = 1e-4
-"""The smallest variance the network can emit, added after Softplus."""
+"""
+The smallest variance the network can emit, added after Softplus.
+
+``HeteroscedasticModel`` trains on a standardised target, so the floor is in
+units of the training target's variance: ``1e-4 * stddev²`` in (c/kWh)².
+"""
 
 
 class HeteroscedasticPriceNet(nn.Module):
@@ -79,81 +80,6 @@ class HeteroscedasticPriceNet(nn.Module):
         mean = self.mean_head(hidden)
         variance = nn.functional.softplus(self.variance_head(hidden))
         return mean, variance + VARIANCE_FLOOR
-
-    def _train(
-        self,
-        train_features: torch.Tensor,
-        train_targets: torch.Tensor,
-        validation_features: torch.Tensor,
-        validation_targets: torch.Tensor,
-        config: MLPConfig,
-    ) -> TrainingHistory:
-        """Trains in place and returns the per-epoch NLL history."""
-        optimizer = torch.optim.Adam(
-            self.parameters(),
-            lr=config.learning_rate,
-            weight_decay=config.weight_decay,
-        )
-        generator = torch.Generator().manual_seed(config.seed)
-        rows = train_features.shape[0]
-
-        best_state = copy.deepcopy(self.state_dict())
-        best_loss = math.inf
-        best_epoch = 0
-        stale_epochs = 0
-        train_losses: list[float] = []
-        validation_losses: list[float] = []
-
-        for epoch in range(1, config.max_epochs + 1):
-            self.train()
-            order = torch.randperm(rows, generator=generator)
-            epoch_total = 0.0
-            for start in range(0, rows, config.batch_size):
-                index = order[start : start + config.batch_size]
-                optimizer.zero_grad(set_to_none=True)
-                mean, variance = self(train_features[index])
-                loss = gaussian_nll_loss(
-                    mean, variance, train_targets[index]
-                )
-                loss.backward()
-                optimizer.step()
-                epoch_total += loss.item() * index.numel()
-            train_loss = epoch_total / rows
-
-            self.eval()
-            with torch.no_grad():
-                mean, variance = self(validation_features)
-                validation_loss = gaussian_nll_loss(
-                    mean, variance, validation_targets
-                ).item()
-
-            if not math.isfinite(train_loss) or not math.isfinite(
-                validation_loss
-            ):
-                raise RuntimeError(
-                    f"Training diverged at epoch {epoch}: train loss "
-                    f"{train_loss}, validation loss {validation_loss}."
-                )
-            train_losses.append(train_loss)
-            validation_losses.append(validation_loss)
-
-            if validation_loss < best_loss - config.min_delta:
-                best_loss = validation_loss
-                best_epoch = epoch
-                best_state = copy.deepcopy(self.state_dict())
-                stale_epochs = 0
-            else:
-                stale_epochs += 1
-                if stale_epochs >= config.patience:
-                    break
-
-        self.load_state_dict(best_state)
-        return TrainingHistory(
-            train_losses=tuple(train_losses),
-            validation_losses=tuple(validation_losses),
-            best_epoch=best_epoch,
-            best_validation_loss=best_loss,
-        )
 
 
 def gaussian_nll_loss(

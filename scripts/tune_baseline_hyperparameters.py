@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import itertools
-import json
 import math
 import statistics
 from dataclasses import replace
@@ -26,7 +25,16 @@ from fi_energy.training import (
     fold_tables,
 )
 
-ROOT = Path(__file__).resolve().parents[1]
+from _cli import (
+    ROOT,
+    display,
+    fold_label,
+    hidden_label,
+    iso,
+    parse_folds,
+    write_json,
+)
+
 
 _DEFAULT_INPUT = ROOT / "data" / "3y" / "dataset" / "hourly_dataset.parquet"
 _DEFAULT_OUTPUT = (
@@ -47,13 +55,13 @@ def parse_args() -> argparse.Namespace:
         "--input",
         type=Path,
         default=_DEFAULT_INPUT,
-        help=f"Dataset Parquet (default: {_display(_DEFAULT_INPUT)}).",
+        help=f"Dataset Parquet (default: {display(_DEFAULT_INPUT)}).",
     )
     parser.add_argument(
         "--output",
         type=Path,
         default=_DEFAULT_OUTPUT,
-        help=f"Comparison JSON (default: {_display(_DEFAULT_OUTPUT)}).",
+        help=f"Comparison JSON (default: {display(_DEFAULT_OUTPUT)}).",
     )
     parser.add_argument(
         "--folds",
@@ -128,7 +136,7 @@ def main() -> int:
         )
         dataset = pq.read_table(input_path)
         folds = build_folds(DEFAULT_SPLIT)
-        selected = _parse_folds(args.folds, len(folds))
+        selected = parse_folds(args.folds, len(folds))
     except (OSError, pa.ArrowException, TypeError, ValueError) as exc:
         raise SystemExit(f"Tuning setup failed: {exc}") from exc
 
@@ -203,13 +211,13 @@ def main() -> int:
         result["rank"] = rank
 
     payload = {
-        "generated_at_utc": _iso(generated_at),
+        "generated_at_utc": iso(generated_at),
         "status": "ok",
         "source": {
             "path": str(input_path),
             "rows": dataset.num_rows,
-            "first_utc": _iso(dataset[TIMESTAMP_COLUMN][0].as_py()),
-            "last_utc": _iso(dataset[TIMESTAMP_COLUMN][-1].as_py()),
+            "first_utc": iso(dataset[TIMESTAMP_COLUMN][0].as_py()),
+            "last_utc": iso(dataset[TIMESTAMP_COLUMN][-1].as_py()),
         },
         "split": DEFAULT_SPLIT.to_dict(),
         "selection_metric": (
@@ -239,7 +247,7 @@ def main() -> int:
     }
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    _write_json(output_path, payload)
+    write_json(output_path, payload)
     _print_best(results[0], output_path)
     return 0
 
@@ -278,8 +286,8 @@ def _print_header(
     selected: tuple[int, ...],
     candidates: tuple[MLPConfig, ...],
 ) -> None:
-    print(f"source    {_display(input_path)}", flush=True)
-    print(f"folds     {_fold_label(selected)}", flush=True)
+    print(f"source    {display(input_path)}", flush=True)
+    print(f"folds     {fold_label(selected)}", flush=True)
     print(f"candidates {len(candidates)}", flush=True)
     print(
         "  cand  hidden        lr         batch  wd       "
@@ -296,7 +304,7 @@ def _print_candidate(
 ) -> None:
     print(
         f"  {number:>4}/{total:<3}  "
-        f"{_hidden_label(config.hidden_sizes):<12}  "
+        f"{hidden_label(config.hidden_sizes):<12}  "
         f"{config.learning_rate:<9g}  "
         f"{config.batch_size:>5}  "
         f"{config.weight_decay:<7g}  "
@@ -312,13 +320,13 @@ def _print_best(result: dict[str, Any], output_path: Path) -> None:
     summary = result["summary"]
     config = result["config"]
     print(
-        f"best      hidden {_hidden_label(tuple(config['hidden_sizes']))}  "
+        f"best      hidden {hidden_label(tuple(config['hidden_sizes']))}  "
         f"lr {config['learning_rate']:g}  batch {config['batch_size']}  "
         f"wd {config['weight_decay']:g}  "
         f"RMSE {_plus_minus(summary['rmse_mean'], summary['rmse_std'])} c/kWh",
         flush=True,
     )
-    print(f"wrote     {_display(output_path)}", flush=True)
+    print(f"wrote     {display(output_path)}", flush=True)
 
 
 def _summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
@@ -344,39 +352,6 @@ def _summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
             record["epochs_run"] for record in records
         ),
     }
-
-
-def _parse_folds(text: str, fold_count: int) -> tuple[int, ...]:
-    value = text.strip().lower()
-    if value == "all":
-        return tuple(range(1, fold_count + 1))
-    selected: set[int] = set()
-    try:
-        for part in value.split(","):
-            part = part.strip()
-            if not part:
-                raise ValueError("empty fold selection")
-            if "-" in part:
-                start_text, end_text = part.split("-", 1)
-                start, end = int(start_text), int(end_text)
-                if start > end:
-                    raise ValueError(f"reversed fold range {part!r}")
-                selected.update(range(start, end + 1))
-            else:
-                selected.add(int(part))
-    except ValueError as exc:
-        raise SystemExit(
-            f"Invalid --folds value {text!r}; use 'all', '1,2,3', or '2-4'."
-        ) from exc
-    invalid = sorted(index for index in selected if not 1 <= index <= fold_count)
-    if invalid:
-        raise SystemExit(
-            f"Fold(s) outside 1..{fold_count}: "
-            + ", ".join(str(index) for index in invalid)
-        )
-    if not selected:
-        raise SystemExit("Select at least one fold.")
-    return tuple(sorted(selected))
 
 
 def _parse_hidden_grid(text: str) -> tuple[tuple[int, ...], ...]:
@@ -427,38 +402,6 @@ def _parse_int_grid(text: str, option: str) -> tuple[int, ...]:
 
 def _grid_parts(text: str) -> tuple[str, ...]:
     return tuple(part.strip() for part in text.split(";") if part.strip())
-
-
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    temporary = path.with_name(f"{path.name}.tmp")
-    temporary.write_text(
-        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-    temporary.replace(path)
-
-
-def _display(path: Path) -> str:
-    try:
-        return str(path.resolve().relative_to(ROOT))
-    except ValueError:
-        return str(path)
-
-
-def _iso(timestamp: datetime) -> str:
-    return timestamp.astimezone(UTC).isoformat().replace("+00:00", "Z")
-
-
-def _hidden_label(sizes: tuple[int, ...]) -> str:
-    return ",".join(str(size) for size in sizes)
-
-
-def _fold_label(selected: tuple[int, ...]) -> str:
-    if len(selected) == 1:
-        return str(selected[0])
-    if selected == tuple(range(selected[0], selected[0] + len(selected))):
-        return f"{selected[0]}-{selected[-1]}"
-    return ",".join(str(index) for index in selected)
 
 
 def _plus_minus(mean: float, std: float | None) -> str:

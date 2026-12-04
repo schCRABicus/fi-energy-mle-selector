@@ -41,8 +41,8 @@ class ContractCost:
     ``monthly_fees_eur`` is the sum of the per-month fees in :attr:`monthly`;
     it is an annual aggregate, not a duplicate of the monthly fee field.
     :attr:`expected_eur` adds that aggregate to ``expected_energy_eur``.
-    ``std_energy_eur`` propagates hourly price uncertainty under the model's
-    conditional-independence assumption and is zero for a fixed offer.
+    ``std_energy_eur`` propagates hourly price uncertainty with the inputs'
+    AR(1) error autocorrelation and is zero for a fixed offer.
     """
 
     offer_id: str

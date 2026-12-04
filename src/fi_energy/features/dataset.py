@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 import pyarrow as pa
@@ -54,6 +55,7 @@ if len(FEATURE_COLUMNS) != 24:
     )
 
 _FLOAT32 = pa.float32()
+_ONE_HOUR = timedelta(hours=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +180,15 @@ def _require_source_columns(source: pa.Table) -> None:
         raise ValueError(
             f"{SOURCE_TARGET_COLUMN!r} must be floating, got {target_type}."
         )
+    # The target and the rolling features are row shifts, so a missing or
+    # reordered hour would silently pair a row with the wrong price.
+    timestamps = source[TIMESTAMP_COLUMN].to_pylist()
+    for earlier, later in zip(timestamps, timestamps[1:]):
+        if later - earlier != _ONE_HOUR:
+            raise ValueError(
+                "Source timestamps must be consecutive hours; "
+                f"{earlier.isoformat()} is followed by {later.isoformat()}."
+            )
 
 
 def _require_target_is_not_a_feature(catalog: FeatureCatalog) -> None:

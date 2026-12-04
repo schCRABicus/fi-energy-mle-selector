@@ -28,11 +28,12 @@ algorithm, the metrics, and how to reproduce the results.
 | `mlp/_validation.py` | Shared argument validators (internal) |
 | `mlp/_determinism.py` | Deterministic-kernel context manager shared by the estimators (internal) |
 | `mlp/tensors.py` | pyarrow → tensor conversion shared by the estimators |
-| `mlp/baseline/network.py` | The baseline network: `BaselineNeuralNetwork` and its optimisation loop |
-| `mlp/baseline/model.py` | `BaselineModel` — fitted estimator with `fit`, `predict`, `evaluate`, `save`, `load` |
+| `mlp/estimator.py` | `MLPEstimator` (shared `fit`, `to_dict`, `save`, `load`) and `train_network`, the seeded optimisation loop with early stopping |
+| `mlp/baseline/network.py` | The baseline network: `BaselineNeuralNetwork` |
+| `mlp/baseline/model.py` | `BaselineModel` — `MLPEstimator` with MSE loss, `predict`, and `evaluate` |
 | `mlp/baseline/__init__.py` | Public baseline exports |
-| `mlp/heteroscedastic/network.py` | `HeteroscedasticPriceNet` with mean and variance heads, its optimisation loop, and `gaussian_nll_loss` |
-| `mlp/heteroscedastic/model.py` | `HeteroscedasticModel` — fitted estimator with `fit`, `predict`, `evaluate`, `save`, `load` |
+| `mlp/heteroscedastic/network.py` | `HeteroscedasticPriceNet` with mean and variance heads, and `gaussian_nll_loss` |
+| `mlp/heteroscedastic/model.py` | `HeteroscedasticModel` — `MLPEstimator` with Gaussian NLL on a standardised target, `predict`, and `evaluate` |
 | `mlp/heteroscedastic/__init__.py` | Public heteroscedastic exports |
 | `mlp/__init__.py` | Re-exports the MLP family so `fi_energy.training` stays stable |
 
@@ -124,7 +125,7 @@ them would make the hierarchy ambiguous.
 | **Mean head** | The linear output that predicts μ(x), the conditional mean in c/kWh. |
 | **Variance head** | The linear output transformed by Softplus plus the floor to predict σ²(x) > 0. |
 | **Softplus** | `ln(1 + eˣ)`, a smooth non-negative function; keeps the variance positive. |
-| **Variance floor** | `1e-4`, the smallest variance the network can emit; prevents division by zero and an unbounded loss. |
+| **Variance floor** | `1e-4`, the smallest variance the network can emit in standardised target units (`1e-4·σ_target²` in (c/kWh)²); prevents division by zero and an unbounded loss. |
 | **Gaussian NLL** | Negative log-likelihood of `y ~ N(μ, σ²)`: `0.5 * ((y − μ)² / σ² + ln σ²)` per row, averaged. |
 
 ### Preprocessing
@@ -213,26 +214,20 @@ flowchart LR
     config["config.py"] --> validation["_validation.py"]
     tensors["tensors.py"]
     determinism["_determinism.py"]
+    estimator["estimator.py"] --> config
+    estimator --> validation
+    estimator --> dto["dto.py"]
+    estimator --> scaling["../scaling.py"]
+    estimator --> tensors
+    estimator --> determinism
     network["baseline/network.py"] --> config
     network --> validation
-    network --> dto["dto.py"]
     model["baseline/model.py"] --> network
-    model --> config
-    model --> validation
-    model --> dto
-    model --> scaling["../scaling.py"]
-    model --> tensors
-    model --> determinism
+    model --> estimator
     hetero["heteroscedastic/network.py"] --> config
     hetero --> validation
-    hetero --> dto
     hetero_model["heteroscedastic/model.py"] --> hetero
-    hetero_model --> config
-    hetero_model --> validation
-    hetero_model --> dto
-    hetero_model --> scaling
-    hetero_model --> tensors
-    hetero_model --> determinism
+    hetero_model --> estimator
 ```
 
 ---
@@ -353,7 +348,10 @@ x (24) → Linear → ReLU → Dropout → … → trunk
 `HeteroscedasticPriceNet(input_size, hidden_sizes, dropout=0.1)` returns
 `(mean, variance)`, each of shape `(rows, 1)`. Softplus keeps the variance
 non-negative, and the `1e-4` floor keeps it strictly positive, so the loss can
-always divide by it. Both heads read the same trunk, so the variance estimate
+always divide by it. The estimator trains on a standardised target, so the
+floor is `1e-4` of the training target's variance in (c/kWh)² rather than a
+fixed 0.01 c/kWh standard deviation that would let one missed price spike
+dominate the NLL. Both heads read the same trunk, so the variance estimate
 conditions on exactly the features that produce the mean.
 
 The trunk applies dropout after every hidden ReLU (default probability `0.1`).
@@ -385,14 +383,18 @@ boundary and determinism rules:
 
 1. Fit a `FeatureScaler` on the training rows only.
 2. Standardise the training and validation feature columns with it.
-3. Seed PyTorch, build `HeteroscedasticPriceNet`, and train with Adam against
-   `gaussian_nll_loss`.
-4. Early-stop on the validation NLL, restore the best epoch's weights, and
-   return the fitted estimator with the scaler, config, history, column names,
+3. Record the training target's mean and population standard deviation as
+   `target_statistics` and standardise both targets with them.
+4. Seed PyTorch, build `HeteroscedasticPriceNet`, and train with Adam against
+   `gaussian_nll_loss` in standardised units.
+5. Early-stop on the validation NLL, restore the best epoch's weights, and
+   return the fitted estimator with the scalers, config, history, column names,
    and row counts.
 
 `predict(table)` returns `(mean, variance)`, two one-dimensional tensors: the
-conditional mean in c/kWh and the conditional variance in (c/kWh)².
+conditional mean in c/kWh and the conditional variance in (c/kWh)², mapped
+back from standardised units with `target_statistics`. `evaluate` scores NLL
+in c/kWh, so its values stay comparable across folds.
 `evaluate(table)` returns a `DistributionMetrics` record with the mean NLL,
 RMSE, MAE, `mean_target`, `mean_prediction`, and `mean_variance`; the last
 three are diagnostic, not part of the objective. NLL is the early-stopping
@@ -400,9 +402,10 @@ signal and the primary probabilistic score; RMSE keeps the point-forecast
 comparison with the baseline.
 
 Checkpoints use `HeteroscedasticModel.save` / `load` with format
-`fi_energy.heteroscedastic_price_net`, version 1, and otherwise mirror the
+`fi_energy.heteroscedastic_price_net`, version 2, and otherwise mirror the
 baseline payload: `state_dict`, config, scaler, history, feature and target
-names, and row counts.
+names, and row counts, plus `target_statistics`. Version 1 checkpoints were
+trained on the raw target and are rejected.
 
 Weight decay and dropout are implemented. `scripts/ablate_features.py` runs
 the 3-tier feature ablation with this estimator; a dedicated fold-level

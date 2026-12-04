@@ -8,6 +8,7 @@ from fi_energy.contracts.costs.billing import CENTS_PER_EUR, MonthBucket
 from fi_energy.contracts.costs.calculator.base import MonthlyCostCalculator
 from fi_energy.contracts.costs.inputs import CostInputs, SpotPriceHour
 from fi_energy.contracts.costs.models import MonthlyContractCost
+from fi_energy.contracts.costs.uncertainty import correlated_variance
 from fi_energy.contracts.offers import (
     Kulutusvaikutus,
     PricingModel,
@@ -30,8 +31,11 @@ class HybridAnnualCostCalculator(MonthlyCostCalculator):
     ``(base_rate + adjustment) * monthly_kwh / 100``.
 
     The expected adjustment and its variance are computed under the model's
-    per-hour Gaussian price distribution. A cap is applied to the normal
-    distribution exactly, not merely to its mean.
+    per-hour Gaussian price distribution with AR(1)-correlated errors
+    (``inputs.error_autocorrelation``). A cap is applied to the normal
+    distribution exactly, not merely to its mean. The adjustment's weights sum
+    to zero within a month, so a shift of the whole month's price level
+    cancels out; months are therefore combined as independent.
     """
 
     pricing_model = PricingModel.HYBRID
@@ -105,18 +109,17 @@ def _adjustment_moments(
         prices[index].mean_c_kwh for index in bucket.indices
     ) / hours
     mean = impact.factor * (weighted_spot - average_spot)
+    weights = [
+        impact.factor
+        * (inputs.load[index].kwh / bucket.energy_kwh - 1.0 / hours)
+        * prices[index].std_c_kwh
+        for index in bucket.indices
+    ]
     std = math.sqrt(
-        math.fsum(
-            (
-                impact.factor
-                * (
-                    inputs.load[index].kwh / bucket.energy_kwh
-                    - 1.0 / hours
-                )
-                * prices[index].std_c_kwh
-            )
-            ** 2
-            for index in bucket.indices
+        correlated_variance(
+            weights,
+            [inputs.load[index].timestamp for index in bucket.indices],
+            inputs.error_autocorrelation,
         )
     )
     return mean, std

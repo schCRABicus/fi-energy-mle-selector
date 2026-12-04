@@ -45,7 +45,8 @@ from fi_energy.datasets.alignment import (
 )
 from fi_energy.datasets.utils import utc_window
 
-ROOT = Path(__file__).resolve().parents[1]
+from _cli import ROOT, iso
+
 
 FMI_CITIES = ("helsinki", "vaasa", "oulu")
 
@@ -180,8 +181,8 @@ def _file_matches_window(path: Path, start: datetime, end: datetime) -> bool:
     except Exception:  # noqa: BLE001 - treat an unreadable file as stale
         return False
     return (
-        metadata.get(_WINDOW_START_KEY) == _iso(start).encode("ascii")
-        and metadata.get(_WINDOW_END_KEY) == _iso(end).encode("ascii")
+        metadata.get(_WINDOW_START_KEY) == iso(start).encode("ascii")
+        and metadata.get(_WINDOW_END_KEY) == iso(end).encode("ascii")
     )
 
 
@@ -189,8 +190,8 @@ def _with_window_metadata(
     table: pa.Table, start: datetime, end: datetime
 ) -> pa.Table:
     metadata = dict(table.schema.metadata or {})
-    metadata[_WINDOW_START_KEY] = _iso(start).encode("ascii")
-    metadata[_WINDOW_END_KEY] = _iso(end).encode("ascii")
+    metadata[_WINDOW_START_KEY] = iso(start).encode("ascii")
+    metadata[_WINDOW_END_KEY] = iso(end).encode("ascii")
     return table.replace_schema_metadata(metadata)
 
 
@@ -385,7 +386,7 @@ def main() -> int:
     window_dir.mkdir(parents=True, exist_ok=True)
     workers = min(args.jobs, total)
     print(
-        f"window {_iso(start)} -> {_iso(end)}  [{label}]  "
+        f"window {iso(start)} -> {iso(end)}  [{label}]  "
         f"({len(index):,} hourly slots, {total} series, {workers} worker(s))",
         flush=True,
     )
@@ -475,10 +476,10 @@ def main() -> int:
             "rows": cleaned.num_rows,
             "feature_columns": len(value_columns),
             "first_utc": (
-                _iso(cleaned_timestamps[0]) if cleaned_timestamps else None
+                iso(cleaned_timestamps[0]) if cleaned_timestamps else None
             ),
             "last_utc": (
-                _iso(cleaned_timestamps[-1]) if cleaned_timestamps else None
+                iso(cleaned_timestamps[-1]) if cleaned_timestamps else None
             ),
             "rows_removed_at_boundaries": combined.num_rows - trimmed.num_rows,
             "interpolation": {
@@ -498,14 +499,14 @@ def main() -> int:
         )
 
     manifest = {
-        "generated_at_utc": _iso(datetime.now(UTC)),
+        "generated_at_utc": iso(datetime.now(UTC)),
         "status": "partial" if failures else "ok",
         "output_dir": str(output_dir),
         "window_dir": str(window_dir),
         "window": {
             "label": label,
-            "start_utc": _iso(start),
-            "end_utc": _iso(end),
+            "start_utc": iso(start),
+            "end_utc": iso(end),
             "resolution": "1h",
             "expected_hours": len(index),
         },
@@ -539,10 +540,6 @@ def _timestamp(raw: str) -> datetime:
     return parsed.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
 
 
-def _iso(timestamp: datetime) -> str:
-    return timestamp.astimezone(UTC).isoformat().replace("+00:00", "Z")
-
-
 def _require_expected_schema(fetcher: DataSourceFetcher, table: pa.Table) -> None:
     if not table.schema.equals(fetcher.expected_schema, check_metadata=False):
         raise ValueError(
@@ -559,8 +556,8 @@ def _coverage(table: pa.Table, *, expected_hours: int) -> dict[str, Any]:
     return {
         "rows": table.num_rows,
         "missing_hours": expected_hours - table.num_rows,
-        "first_utc": _iso(timestamps[0]) if timestamps else None,
-        "last_utc": _iso(timestamps[-1]) if timestamps else None,
+        "first_utc": iso(timestamps[0]) if timestamps else None,
+        "last_utc": iso(timestamps[-1]) if timestamps else None,
         "null_values": {
             name: table[name].null_count for name in value_columns
         },

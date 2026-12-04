@@ -22,7 +22,8 @@ from fi_energy.features import (
     feature_statistics,
 )
 
-ROOT = Path(__file__).resolve().parents[1]
+from _cli import ROOT, display, iso
+
 
 _METADATA_PREFIX = "fi_energy."
 _DEFAULT_INPUT = ROOT / "data" / "3y" / "combined" / "hourly_clean.parquet"
@@ -40,13 +41,13 @@ def parse_args() -> argparse.Namespace:
         "--input",
         type=Path,
         default=_DEFAULT_INPUT,
-        help=f"Cleaned Phase 1 Parquet table (default: {_display(_DEFAULT_INPUT)}).",
+        help=f"Cleaned Phase 1 Parquet table (default: {display(_DEFAULT_INPUT)}).",
     )
     parser.add_argument(
         "--output",
         type=Path,
         default=_DEFAULT_OUTPUT,
-        help=f"Dataset Parquet path (default: {_display(_DEFAULT_OUTPUT)}).",
+        help=f"Dataset Parquet path (default: {display(_DEFAULT_OUTPUT)}).",
     )
     parser.add_argument(
         "--csv",
@@ -96,13 +97,13 @@ def main() -> int:
         raise SystemExit(f"Dataset contains nulls: {nulls}")
 
     manifest = {
-        "generated_at_utc": _iso(generated_at),
+        "generated_at_utc": iso(generated_at),
         "status": "ok",
         "source": {
             "path": str(input_path),
             "rows": build.source_rows,
-            "first_utc": _iso(source[TIMESTAMP_COLUMN][0].as_py()),
-            "last_utc": _iso(source[TIMESTAMP_COLUMN][-1].as_py()),
+            "first_utc": iso(source[TIMESTAMP_COLUMN][0].as_py()),
+            "last_utc": iso(source[TIMESTAMP_COLUMN][-1].as_py()),
         },
         "output": {
             "path": str(output_path),
@@ -125,8 +126,8 @@ def main() -> int:
             "source": build.source_rows,
             "kept": table.num_rows,
             "dropped_incomplete": build.dropped_rows,
-            "first_utc": _iso(table[TIMESTAMP_COLUMN][0].as_py()),
-            "last_utc": _iso(table[TIMESTAMP_COLUMN][-1].as_py()),
+            "first_utc": iso(table[TIMESTAMP_COLUMN][0].as_py()),
+            "last_utc": iso(table[TIMESTAMP_COLUMN][-1].as_py()),
         },
         "null_values": nulls,
         "nan_values": {
@@ -154,7 +155,7 @@ def main() -> int:
     _write_manifest(manifest_path, manifest)
 
     _print_summary(build, stats, output_path, csv_path)
-    print(f"manifest  {_display(manifest_path)}", flush=True)
+    print(f"manifest  {display(manifest_path)}", flush=True)
     return 0
 
 
@@ -167,7 +168,7 @@ def _schema_metadata(
 ) -> dict[bytes, bytes]:
     values = {
         "dataset_stage": "phase2",
-        "generated_at_utc": _iso(generated_at),
+        "generated_at_utc": iso(generated_at),
         "source_table": str(source_path),
         "source_rows": str(build.source_rows),
         "rows": str(build.table.num_rows),
@@ -249,12 +250,12 @@ def _print_summary(
         flush=True,
     )
     print(
-        f"wrote     {_display(output_path)}  "
+        f"wrote     {display(output_path)}  "
         f"({build.table.num_rows:,} x {build.table.num_columns})",
         flush=True,
     )
     if csv_path is not None:
-        print(f"csv       {_display(csv_path)}", flush=True)
+        print(f"csv       {display(csv_path)}", flush=True)
 
 
 def _nan_count(column: pa.ChunkedArray) -> int:
@@ -273,17 +274,6 @@ def _nan_count(column: pa.ChunkedArray) -> int:
 
 def _format(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.6f}"
-
-
-def _display(path: Path) -> str:
-    try:
-        return str(path.resolve().relative_to(ROOT))
-    except ValueError:
-        return str(path)
-
-
-def _iso(timestamp: datetime) -> str:
-    return timestamp.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 if __name__ == "__main__":

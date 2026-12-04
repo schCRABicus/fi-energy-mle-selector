@@ -263,6 +263,31 @@ def test_fit_predicts_a_mean_and_a_positive_variance():
     )
 
 
+def test_fit_standardises_the_target_so_the_floor_scales_with_it():
+    a_values, b_values, targets = linear_data(50)
+    scaled = [value * 100.0 + 40.0 for value in targets]
+    train = regression_table(a_values[:40], b_values[:40], scaled[:40])
+    validation = regression_table(a_values[40:], b_values[40:], scaled[40:])
+
+    fitted = HeteroscedasticModel.fit(
+        train,
+        validation,
+        config=small_config(max_epochs=5),
+        feature_columns=("a", "b"),
+        target_column=TARGET,
+    )
+    statistics = fitted.target_statistics
+    _, variance = fitted.predict(validation)
+
+    assert statistics.mean == pytest.approx(
+        sum(scaled[:40]) / 40, rel=1e-6
+    )
+    assert bool(
+        torch.all(variance >= VARIANCE_FLOOR * statistics.scale**2 * 0.999)
+    )
+    assert fitted.to_dict()["target_statistics"] == statistics.to_dict()
+
+
 def test_training_is_deterministic_for_a_fixed_seed():
     a_values, b_values, targets = linear_data(60)
     train = regression_table(a_values[:40], b_values[:40], targets[:40])
@@ -314,6 +339,7 @@ def test_checkpoint_round_trip_preserves_the_fitted_model(tmp_path):
     assert restored.target_column == TARGET
     assert restored.train_rows == 40
     assert restored.validation_rows == 10
+    assert restored.target_statistics == fitted.target_statistics
     fitted_mean, fitted_variance = fitted.predict(validation)
     restored_mean, restored_variance = restored.predict(validation)
     assert torch.equal(fitted_mean, restored_mean)
