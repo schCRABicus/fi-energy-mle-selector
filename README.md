@@ -39,7 +39,7 @@ $$\mathcal{L}_{\text{NLL}}(\theta) = \frac{1}{N} \sum_{t=1}^{N} \left( \frac{\bi
 │       ├── features/         # Phase 2 feature engineering (catalog, groups, 24-feature dataset)
 │       ├── training/         # Phase 3 splits, scaling, baseline and heteroscedastic networks
 │       ├── profiles/         # Standard Finnish household hourly load profiles
-│       └── contracts/        # Retail offer domain model + sahkonhinta.fi adapter
+│       └── contracts/        # Offer domain model, sahkonhinta.fi adapter, annual cost calculators
 ├── tests/            # Offline unit tests and live API integration tests
 ├── scripts/          # Reproducible pipelines (Phase 1 data, Phase 2 features/dataset/splits, baseline training, offers)
 ├── configs/          # Retail offer catalog
@@ -553,6 +553,46 @@ uv run python scripts/digitize_offers.py --input /tmp/products.json \
 ```
 
 The script fetches `/api/productlist/{postal_code}` (or reads a saved payload) and keeps the curated product ids in `SELECTION`, paired with the comparison category each one represents. `src/fi_energy/contracts/offers.py` defines the strict schema: top-level `schema_version`, `source`, and `offers`. Prices are VAT-inclusive — monthly fee in EUR/month, fixed and hybrid energy prices in c/kWh, and spot retailer margin in c/kWh. Hybrid offers carry a `consumption_impact` block defining `spot_timing_deviation` (consumption-weighted spot price minus the monthly average spot price) with a factor, optional estimate and typical range, and an optional cap. `load_offer_catalog` validates the file and returns typed domain objects for the Phase 4 cost calculators; the adapter rejects discounted listings, company-only products, and any price component other than exactly one `Monthly` plus one `General`.
+
+#### Contract cost calculators
+
+[`src/fi_energy/contracts/costs/`](src/fi_energy/contracts/costs/) turns an offer plus a household load profile into an expected annual cost and its standard deviation. The package separates validated inputs (`CostInputs`), output models (`ContractCost`, `MonthlyContractCost`), and billing helpers. The [`costs/calculator/`](src/fi_energy/contracts/costs/calculator/) subpackage holds the `ContractCostCalculator` interface and one implementation per pricing model — `FixedAnnualCostCalculator`, `SpotAnnualCostCalculator`, and `HybridAnnualCostCalculator` — plus `AnnualContractCostCalculator`, which dispatches on `offer.pricing_model`.
+
+The load table carries `timestamp_utc` and `hourly_kwh`; spot and hybrid calculations also take a `spot_prices` table with `spot_price_c_kwh` and an optional `spot_price_std_c_kwh`, aligned one-to-one with the load rows. Spot prices must be on the same VAT basis as the offer; the shipped catalog is VAT-inclusive.
+
+| Function | Pricing model | Annual cost | Standard deviation |
+| --- | --- | --- | --- |
+| `fixed_annual_cost` | `fixed` / `wind_fixed` | `Σ_m fee + rate × kWh / 100` | `0` |
+| `spot_annual_cost` | `spot` / `wind_spot` | `Σ_m fee + Σ q_t(μ_t + margin) / 100` | `sqrt(Σ (q_t σ_t / 100)²)` |
+| `hybrid_annual_cost` | `hybrid` | `Σ_m [fee + (base + adjustment_m) × Q_m / 100]` | Propagates hourly `σ_t`; the monthly adjustment is clipped exactly when a cap is present |
+
+The hybrid adjustment is
+
+```text
+adjustment_m = clip(
+    factor × (Σ_{t in m} q_t p_t / Q_m − Σ_{t in m} p_t / H_m),
+    cap
+)
+```
+
+Calendar months are UTC months, matching the dataset and chronological split, and the monthly fee is charged once per distinct month in the load table, so a full UTC year carries 12 fees. `ContractCost` keeps the annual aggregates (`monthly_fees_eur`, `expected_energy_eur`, `std_energy_eur`) alongside the monthly rows; `expected_eur` adds the two expected components and `std_eur` is the annual uncertainty. Each `MonthlyContractCost` keeps that month's fee (`monthly_fee_eur`) and energy charge separate, with `expected_bill_eur` combining them.
+
+```python
+from fi_energy.contracts import (
+    AnnualContractCostCalculator,
+    CostInputs,
+    load_offer_catalog,
+)
+
+catalog = load_offer_catalog("configs/offers.json")
+inputs = CostInputs.from_tables(load_table, spot_table)
+cost = AnnualContractCostCalculator().calculate(offer, inputs)
+print(cost.expected_eur, cost.std_eur, cost.monthly)
+```
+
+The module-level `annual_contract_cost`, `fixed_annual_cost`, `spot_annual_cost`, and `hybrid_annual_cost` functions are thin wrappers around the same calculator classes.
+
+The calculators are pure: they do not fit a model, choose a contract, or convert VAT. `spot_table` is the caller's forecast or realized price path; the Phase 4 ranking across risk-aversion weights is still to come.
 
 
 ### 5. Add a new fetcher

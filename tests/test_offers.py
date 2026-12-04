@@ -341,3 +341,27 @@ def test_load_rejects_invalid_json(tmp_path: Path):
 
     with pytest.raises(ValueError, match="not valid JSON"):
         load_offer_catalog(path)
+
+def test_offer_exposes_the_terms_guaranteed_by_its_pricing_model():
+    fixed = offer_from_product(make_product(), OfferCategory.FIXED)
+    assert fixed.energy_price_c_kwh == pytest.approx(10.0)
+    with pytest.raises(ValueError, match="spot_margin_c_kwh"):
+        _ = fixed.spot_margin_c_kwh
+    with pytest.raises(ValueError, match="consumption_impact"):
+        fixed.require_consumption_impact()
+
+    spot = offer_from_product(
+        make_product(pricing_model="Spot", contract_type="OpenEnded"),
+        OfferCategory.SPOT,
+    )
+    assert spot.spot_margin_c_kwh == pytest.approx(0.5)
+    with pytest.raises(ValueError, match="energy_price_c_kwh"):
+        _ = spot.energy_price_c_kwh
+
+    impact = Kulutusvaikutus(estimated_c_kwh=0.05)
+    hybrid = offer_from_product(
+        make_product(pricing_model="Hybrid"),
+        OfferCategory.HYBRID,
+        consumption_impact=impact,
+    )
+    assert hybrid.require_consumption_impact() == impact

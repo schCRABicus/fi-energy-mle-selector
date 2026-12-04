@@ -28,9 +28,9 @@
   - Result: the 24 domain features give the best holdout RMSE (4.28 c/kWh vs 4.51 basic and 4.43 expanded), and the expanded set is worst on holdout NLL (5.92 vs 5.21 domain and 2.11 basic). The 6-feature model wins holdout NLL because the larger models' variance heads become overconfident on a few hours; the domain advantage is therefore clearest on point accuracy, not calibration. See `data/3y/models/feature_ablation.json`.
 
 ## Phase 4: Contract Simulator & Evaluation
-- [ ] Implement the analytical annual cost calculator for Fixed-price offers (`12 * base_fee + sum(fixed_rate * kwh)`).
-- [ ] Implement the analytical expected cost and standard deviation ($\Sigma_{\text{spot}} = \sqrt{\sum (c_t \sigma_t)^2}$) calculator for Spot offers.
-- [ ] Implement the monthly consumption-impact (*kulutusvaikutus*) cost calculator for Hybrid offers.
+- [x] Implement the analytical annual cost calculator for Fixed-price offers (`12 * base_fee + sum(fixed_rate * kwh)`).
+- [x] Implement the analytical expected cost and standard deviation ($\Sigma_{\text{spot}} = \sqrt{\sum (c_t \sigma_t)^2}$) calculator for Spot offers.
+- [x] Implement the monthly consumption-impact (*kulutusvaikutus*) cost calculator for Hybrid offers.
 - [ ] Evaluate contract rankings across risk-aversion weights ($\lambda \in \{0, 0.5, 1.0, 1.645\}$) on the held-out test year and compare recommended offers against true realized annual costs.
 
 ## Phase 5: Diagnostics & Final Write-Up

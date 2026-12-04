@@ -399,6 +399,34 @@ class RetailOffer:
         if not isinstance(self.vat_included, bool):
             raise ValueError("offer.vat_included must be a boolean.")
 
+    @property
+    def energy_price_c_kwh(self) -> float:
+        """The per-kWh price guaranteed by a fixed or hybrid offer."""
+        price = self.prices.energy_price_c_kwh
+        if price is None:
+            raise ValueError(
+                f"Offer {self.id!r} must declare energy_price_c_kwh."
+            )
+        return price
+
+    @property
+    def spot_margin_c_kwh(self) -> float:
+        """The per-kWh margin added to the spot price by a spot offer."""
+        margin = self.prices.spot_margin_c_kwh
+        if margin is None:
+            raise ValueError(
+                f"Offer {self.id!r} must declare spot_margin_c_kwh."
+            )
+        return margin
+
+    def require_consumption_impact(self) -> Kulutusvaikutus:
+        """The kulutusvaikutus definition guaranteed by a hybrid offer."""
+        if self.consumption_impact is None:
+            raise ValueError(
+                f"Offer {self.id!r} must declare consumption_impact."
+            )
+        return self.consumption_impact
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
