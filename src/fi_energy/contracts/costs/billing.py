@@ -55,19 +55,29 @@ def aggregate_annual_cost(
     offer: RetailOffer,
     load: tuple[LoadHour, ...],
     monthly: tuple[MonthlyContractCost, ...],
+    *,
+    std_energy_eur: float | None = None,
 ) -> ContractCost:
-    """Combines monthly costs into the annual cost summary."""
+    """
+    Combines monthly costs into the annual cost summary.
+
+    Without ``std_energy_eur`` the monthly standard deviations are combined
+    as independent months.
+    """
     monthly_fees = math.fsum(item.monthly_fee_eur for item in monthly)
     expected_energy = math.fsum(
         item.expected_energy_eur for item in monthly
     )
-    variance = math.fsum(item.std_energy_eur**2 for item in monthly)
+    if std_energy_eur is None:
+        std_energy_eur = math.sqrt(
+            math.fsum(item.std_energy_eur**2 for item in monthly)
+        )
     return ContractCost(
         offer_id=offer.id,
         pricing_model=offer.pricing_model,
         energy_kwh=math.fsum(hour.kwh for hour in load),
         monthly_fees_eur=monthly_fees,
         expected_energy_eur=expected_energy,
-        std_energy_eur=math.sqrt(variance),
+        std_energy_eur=std_energy_eur,
         monthly=monthly,
     )

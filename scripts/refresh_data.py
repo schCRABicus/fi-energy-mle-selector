@@ -37,7 +37,8 @@ from fi_energy.datasets.alignment import (
 )
 from fi_energy.datasets.fmi.client import FmiClient
 
-ROOT = Path(__file__).resolve().parents[1]
+from _cli import ROOT, display, iso
+
 
 DEFAULT_DATA_DIR = ROOT / "data" / "3y"
 
@@ -63,7 +64,7 @@ def parse_args() -> argparse.Namespace:
         "--data-dir",
         type=Path,
         default=DEFAULT_DATA_DIR,
-        help=f"Existing Phase 1 window directory (default: {_display(DEFAULT_DATA_DIR)}).",
+        help=f"Existing Phase 1 window directory (default: {display(DEFAULT_DATA_DIR)}).",
     )
     parser.add_argument(
         "--start",
@@ -104,13 +105,13 @@ def main() -> int:
     if start >= end:
         print(
             f"nothing to refresh: cleaned data already ends at "
-            f"{_iso(previous_end)}",
+            f"{iso(previous_end)}",
             flush=True,
         )
         return 0
 
     print(
-        f"refresh   {_iso(start)} -> {_iso(end)} "
+        f"refresh   {iso(start)} -> {iso(end)} "
         f"({int((end - start) / timedelta(hours=1)):,} hours)",
         flush=True,
     )
@@ -142,7 +143,7 @@ def main() -> int:
         _write_table(path, merged)
         print(
             f"appended  {group}/{path.name}  {merged.num_rows:,} rows  "
-            f"last {_iso(merged[TIMESTAMP_COLUMN][-1].as_py())}",
+            f"last {iso(merged[TIMESTAMP_COLUMN][-1].as_py())}",
             flush=True,
         )
 
@@ -167,11 +168,11 @@ def main() -> int:
     )
     print(
         f"cleaned   {cleaned.num_rows:,} rows  "
-        f"{_iso(cleaned[TIMESTAMP_COLUMN][0].as_py())} -> "
-        f"{_iso(cleaned[TIMESTAMP_COLUMN][-1].as_py())}",
+        f"{iso(cleaned[TIMESTAMP_COLUMN][0].as_py())} -> "
+        f"{iso(cleaned[TIMESTAMP_COLUMN][-1].as_py())}",
         flush=True,
     )
-    print(f"manifest  {_display(data_dir / 'manifest.json')}", flush=True)
+    print(f"manifest  {display(data_dir / 'manifest.json')}", flush=True)
     return 0
 
 
@@ -309,8 +310,8 @@ def _write_manifest(
             "group": group,
             "path": f"{group}/{path.name}",
             "rows": table.num_rows,
-            "first_utc": _iso(timestamps[0]),
-            "last_utc": _iso(timestamps[-1]),
+            "first_utc": iso(timestamps[0]),
+            "last_utc": iso(timestamps[-1]),
             "null_values": {
                 name: table[name].null_count for name in value_columns
             },
@@ -325,19 +326,19 @@ def _write_manifest(
     ]
     cleaned_timestamps = cleaned[TIMESTAMP_COLUMN].to_pylist()
     manifest = {
-        "generated_at_utc": _iso(refreshed_at),
+        "generated_at_utc": iso(refreshed_at),
         "status": "ok",
         "window": {
             "label": data_dir.name,
-            "start_utc": _iso(start),
-            "end_utc": _iso(end),
+            "start_utc": iso(start),
+            "end_utc": iso(end),
             "expected_hours": expected_hours,
             "resolution": "1h",
         },
         "refresh": {
-            "previous_cleaned_end_utc": _iso(previous_end),
-            "refresh_start_utc": _iso(refresh_start),
-            "refresh_end_utc": _iso(end),
+            "previous_cleaned_end_utc": iso(previous_end),
+            "refresh_start_utc": iso(refresh_start),
+            "refresh_end_utc": iso(end),
             "helsinki_wind_fallback_fmisid": HELSINKI_WIND_FALLBACK_FMISID,
             "helsinki_wind_fallback_values": fallback_filled,
         },
@@ -353,8 +354,8 @@ def _write_manifest(
         "cleaned": {
             "path": "combined/hourly_clean.parquet",
             "rows": cleaned.num_rows,
-            "first_utc": _iso(cleaned_timestamps[0]),
-            "last_utc": _iso(cleaned_timestamps[-1]),
+            "first_utc": iso(cleaned_timestamps[0]),
+            "last_utc": iso(cleaned_timestamps[-1]),
             "rows_removed_at_boundaries": combined.num_rows - cleaned.num_rows,
             "null_values": {
                 name: cleaned[name].null_count for name in cleaned_values
@@ -385,9 +386,9 @@ def _with_window_metadata(
     refreshed_at: datetime,
 ) -> pa.Table:
     metadata = dict(table.schema.metadata or {})
-    metadata[_WINDOW_START_KEY] = _iso(start).encode("ascii")
-    metadata[_WINDOW_END_KEY] = _iso(end).encode("ascii")
-    metadata[_REFRESHED_KEY] = _iso(refreshed_at).encode("ascii")
+    metadata[_WINDOW_START_KEY] = iso(start).encode("ascii")
+    metadata[_WINDOW_END_KEY] = iso(end).encode("ascii")
+    metadata[_REFRESHED_KEY] = iso(refreshed_at).encode("ascii")
     return table.replace_schema_metadata(metadata)
 
 
@@ -418,17 +419,6 @@ def _timestamp(raw: str) -> datetime:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
     return parsed.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
-
-
-def _iso(timestamp: datetime) -> str:
-    return timestamp.astimezone(UTC).isoformat().replace("+00:00", "Z")
-
-
-def _display(path: Path) -> str:
-    try:
-        return str(path.resolve().relative_to(ROOT))
-    except ValueError:
-        return str(path)
 
 
 if __name__ == "__main__":

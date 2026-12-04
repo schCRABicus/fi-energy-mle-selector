@@ -31,7 +31,8 @@ from fi_energy.training import (
     select_window,
 )
 
-ROOT = Path(__file__).resolve().parents[1]
+from _cli import ROOT, display, iso, write_json
+
 
 _METADATA_PREFIX = "fi_energy."
 _DEFAULT_INPUT = ROOT / "data" / "3y" / "dataset" / "hourly_dataset.parquet"
@@ -57,7 +58,7 @@ def parse_args() -> argparse.Namespace:
         default=_DEFAULT_INPUT,
         help=(
             "Training dataset Parquet with timestamp_utc "
-            f"(default: {_display(_DEFAULT_INPUT)})."
+            f"(default: {display(_DEFAULT_INPUT)})."
         ),
     )
     parser.add_argument(
@@ -66,7 +67,7 @@ def parse_args() -> argparse.Namespace:
         default=_DEFAULT_OUTPUT,
         help=(
             "Assignment Parquet path "
-            f"(default: {_display(_DEFAULT_OUTPUT)})."
+            f"(default: {display(_DEFAULT_OUTPUT)})."
         ),
     )
     parser.add_argument(
@@ -147,13 +148,13 @@ def main() -> int:
 
     development_rows = role_counts[TRAIN_ONLY] + role_counts[VALIDATION]
     plan = {
-        "generated_at_utc": _iso(generated_at),
+        "generated_at_utc": iso(generated_at),
         "status": "ok",
         "source": {
             "path": str(input_path),
             "rows": source.num_rows,
-            "first_utc": _iso(source[TIMESTAMP_COLUMN][0].as_py()),
-            "last_utc": _iso(source[TIMESTAMP_COLUMN][-1].as_py()),
+            "first_utc": iso(source[TIMESTAMP_COLUMN][0].as_py()),
+            "last_utc": iso(source[TIMESTAMP_COLUMN][-1].as_py()),
         },
         "split": spec.to_dict(),
         "windows": {
@@ -201,7 +202,7 @@ def main() -> int:
         "tables": split_tables,
     }
     plan_path = output_path.parent / "split_plan.json"
-    _write_json(plan_path, plan)
+    write_json(plan_path, plan)
 
     _print_summary(
         spec, plan, output_path, csv_path, split_tables, plan_path
@@ -234,7 +235,7 @@ def _fold_rows(
             "training_rows": training.num_rows,
             "validation_rows": validation.num_rows,
             "last_training_utc": (
-                None if last_training is None else _iso(last_training)
+                None if last_training is None else iso(last_training)
             ),
             "validation_expected_hours": expected,
             "validation_coverage": round(validation.num_rows / expected, 4),
@@ -293,8 +294,8 @@ def _write_split_tables(
             "rows": table.num_rows,
             "columns": table.column_names,
             "roles": list(table_roles),
-            "first_utc": None if first is None else _iso(first),
-            "last_utc": None if last is None else _iso(last),
+            "first_utc": None if first is None else iso(first),
+            "last_utc": None if last is None else iso(last),
             "compression": "zstd",
         }
     return plan
@@ -406,8 +407,8 @@ def _window_summary(
 ) -> dict[str, Any]:
     expected = _expected_hours(start, end)
     return {
-        "start_utc": _iso(start),
-        "end_utc": _iso(end),
+        "start_utc": iso(start),
+        "end_utc": iso(end),
         "months": (end.year * 12 + end.month) - (start.year * 12 + start.month),
         "rows": rows,
         "expected_hours": expected,
@@ -430,12 +431,12 @@ def _schema_metadata(
 ) -> dict[bytes, bytes]:
     values = {
         "split_name": spec.name,
-        "generated_at_utc": _iso(generated_at),
+        "generated_at_utc": iso(generated_at),
         "source_table": str(source_path),
-        "development_start_utc": _iso(spec.development_start_utc),
-        "development_end_utc": _iso(spec.development_end_utc),
-        "holdout_start_utc": _iso(spec.holdout_start_utc),
-        "holdout_end_utc": _iso(spec.holdout_end_utc),
+        "development_start_utc": iso(spec.development_start_utc),
+        "development_end_utc": iso(spec.development_end_utc),
+        "holdout_start_utc": iso(spec.holdout_start_utc),
+        "holdout_end_utc": iso(spec.holdout_end_utc),
         "fold_count": str(spec.fold_count),
         "roles": json.dumps(list(_ROLE_ORDER)),
         "checks": json.dumps(checks),
@@ -468,15 +469,6 @@ def _write_csv(table: pa.Table, path: Path) -> None:
     except Exception:
         temporary.unlink(missing_ok=True)
         raise
-
-
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    temporary = path.with_name(f"{path.name}.tmp")
-    temporary.write_text(
-        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-    temporary.replace(path)
 
 
 def _print_summary(
@@ -531,20 +523,20 @@ def _print_summary(
         flush=True,
     )
     print(
-        f"wrote     {_display(output_path)}  "
+        f"wrote     {display(output_path)}  "
         f"({plan['output']['rows']:,} x {len(plan['output']['columns'])})",
         flush=True,
     )
     for name in ("train", "test"):
         entry = split_tables[name]
         print(
-            f"{name:<9} {_display(Path(entry['path']))}  "
+            f"{name:<9} {display(Path(entry['path']))}  "
             f"({entry['rows']:,} x {len(entry['columns'])})",
             flush=True,
         )
-    print(f"plan      {_display(plan_path)}", flush=True)
+    print(f"plan      {display(plan_path)}", flush=True)
     if csv_path is not None:
-        print(f"csv       {_display(csv_path)}", flush=True)
+        print(f"csv       {display(csv_path)}", flush=True)
 
 
 def _month_label(start_iso: str, end_iso: str) -> str:
@@ -553,17 +545,6 @@ def _month_label(start_iso: str, end_iso: str) -> str:
     last = (end - timedelta(days=1)).strftime("%Y-%m")
     first = start.strftime("%Y-%m")
     return first if first == last else f"{first}–{last}"
-
-
-def _display(path: Path) -> str:
-    try:
-        return str(path.resolve().relative_to(ROOT))
-    except ValueError:
-        return str(path)
-
-
-def _iso(timestamp: datetime) -> str:
-    return timestamp.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 if __name__ == "__main__":

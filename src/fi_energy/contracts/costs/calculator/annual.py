@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+import pyarrow as pa
+
 from fi_energy.contracts.costs.calculator.base import (
     ContractCostCalculator,
 )
@@ -20,10 +22,10 @@ from fi_energy.contracts.costs.inputs import CostInputs
 from fi_energy.contracts.costs.models import ContractCost
 from fi_energy.contracts.offers import PricingModel, RetailOffer
 
-__all__ = ["AnnualContractCostCalculator"]
+__all__ = ["AnnualContractCostCalculator", "annual_contract_cost"]
 
 
-_DEFAULT_CALCULATORS: Mapping[PricingModel, ContractCostCalculator] = {
+_CALCULATORS: Mapping[PricingModel, ContractCostCalculator] = {
     PricingModel.FIXED: FixedAnnualCostCalculator(),
     PricingModel.SPOT: SpotAnnualCostCalculator(),
     PricingModel.HYBRID: HybridAnnualCostCalculator(),
@@ -31,30 +33,32 @@ _DEFAULT_CALCULATORS: Mapping[PricingModel, ContractCostCalculator] = {
 
 
 class AnnualContractCostCalculator(ContractCostCalculator):
-    """
-    Chooses the calculator registered for ``offer.pricing_model``.
-
-    The default registry covers fixed, spot, and hybrid offers. Pass a custom
-    mapping to replace or extend that behavior.
-    """
-
-    def __init__(
-        self,
-        calculators: Mapping[PricingModel, ContractCostCalculator] | None = None,
-    ) -> None:
-        self._calculators = dict(
-            _DEFAULT_CALCULATORS if calculators is None else calculators
-        )
+    """Chooses the calculator registered for ``offer.pricing_model``."""
 
     def calculate(
         self,
         offer: RetailOffer,
         inputs: CostInputs,
     ) -> ContractCost:
-        try:
-            calculator = self._calculators[offer.pricing_model]
-        except KeyError:
-            raise ValueError(
-                f"Unsupported pricing model {offer.pricing_model!r}."
-            ) from None
-        return calculator.calculate(offer, inputs)
+        return _CALCULATORS[offer.pricing_model].calculate(offer, inputs)
+
+
+_ANNUAL = AnnualContractCostCalculator()
+
+
+def annual_contract_cost(
+    offer: RetailOffer,
+    load: pa.Table,
+    spot_prices: pa.Table | None = None,
+    *,
+    error_autocorrelation: float = 0.0,
+) -> ContractCost:
+    """Estimates annual cost using the calculator for the offer's model."""
+    return _ANNUAL.calculate(
+        offer,
+        CostInputs.from_tables(
+            load,
+            spot_prices,
+            error_autocorrelation=error_autocorrelation,
+        ),
+    )

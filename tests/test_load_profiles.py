@@ -73,6 +73,34 @@ def test_builds_both_profiles_with_expected_columns_and_annual_energy():
     )
 
 
+def test_partial_year_uses_the_full_years_calendar_share():
+    start = datetime(2024, 1, 1, tzinfo=UTC)
+    end = datetime(2025, 12, 1, tzinfo=UTC)
+    build = build_load_profile_table(
+        make_source(
+            start,
+            int((end - start) / timedelta(hours=1)),
+            seasonal_temperature,
+        )
+    )
+    totals = profile_annual_totals(build)
+    house = build.table[DETACHED_HOUSE_18000.column].to_pylist()
+    timestamps = build.table["timestamp_utc"].to_pylist()
+    december_2024 = sum(
+        value
+        for value, timestamp in zip(house, timestamps, strict=True)
+        if timestamp >= datetime(2024, 12, 1, tzinfo=UTC)
+        and timestamp.year == 2024
+    )
+
+    assert totals["detached_house_18000"][2024] == pytest.approx(
+        18_000.0, abs=0.5
+    )
+    assert totals["detached_house_18000"][2025] == pytest.approx(
+        18_000.0 - december_2024, rel=0.01
+    )
+
+
 def test_profiles_contain_no_nulls_nans_infinities_or_negatives():
     build = build_load_profile_table(
         make_source(START_2025, 365 * 24, seasonal_temperature)

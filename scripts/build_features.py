@@ -16,7 +16,8 @@ from fi_energy.features import build_feature_table, describe_features
 from fi_energy.features.groups.calendar import HOLIDAY_COUNTRY, LOCAL_TIMEZONE
 from fi_energy.features.groups.thermal_demand import HEATING_BASE_TEMPERATURE_C
 
-ROOT = Path(__file__).resolve().parents[1]
+from _cli import ROOT, display, iso
+
 
 _METADATA_PREFIX = "fi_energy."
 _DEFAULT_INPUT = ROOT / "data" / "3y" / "combined" / "hourly_clean.parquet"
@@ -34,13 +35,13 @@ def parse_args() -> argparse.Namespace:
         "--input",
         type=Path,
         default=_DEFAULT_INPUT,
-        help=f"Cleaned Phase 1 Parquet table (default: {_display(_DEFAULT_INPUT)}).",
+        help=f"Cleaned Phase 1 Parquet table (default: {display(_DEFAULT_INPUT)}).",
     )
     parser.add_argument(
         "--output",
         type=Path,
         default=_DEFAULT_OUTPUT,
-        help=f"Feature Parquet table (default: {_display(_DEFAULT_OUTPUT)}).",
+        help=f"Feature Parquet table (default: {display(_DEFAULT_OUTPUT)}).",
     )
     parser.add_argument(
         "--dry-run",
@@ -93,11 +94,11 @@ def main() -> int:
     )
 
     print(
-        f"wrote     {_display(output_path)}  "
+        f"wrote     {display(output_path)}  "
         f"({features.num_rows:,} x {features.num_columns})",
         flush=True,
     )
-    print(f"manifest  {_display(manifest_path)}", flush=True)
+    print(f"manifest  {display(manifest_path)}", flush=True)
     return 0
 
 
@@ -115,7 +116,7 @@ def _schema_metadata(
     negative_min = wind["negative_wind_min_mw"]
     values = {
         "feature_stage": "phase2",
-        "generated_at_utc": _iso(generated_at),
+        "generated_at_utc": iso(generated_at),
         "source_table": str(source_path),
         "source_rows": str(description["rows"]),
         "feature_names": json.dumps(description["feature_columns"]),
@@ -167,7 +168,7 @@ def _write_manifest(
     thermal = diagnostics["thermal_demand"]
     calendar = diagnostics["calendar"]
     manifest = {
-        "generated_at_utc": _iso(generated_at),
+        "generated_at_utc": iso(generated_at),
         "status": "ok",
         "source": {
             "path": str(input_path),
@@ -233,7 +234,7 @@ def _print_summary(
 ) -> None:
     groups = ", ".join(description["groups"])
     print(
-        f"source    {_display(input_path)}  {description['rows']:,} rows",
+        f"source    {display(input_path)}  {description['rows']:,} rows",
         flush=True,
     )
     print(
@@ -284,17 +285,6 @@ def _print_summary(
 
 def _format(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.6f}"
-
-
-def _display(path: Path) -> str:
-    try:
-        return str(path.resolve().relative_to(ROOT))
-    except ValueError:
-        return str(path)
-
-
-def _iso(timestamp: datetime) -> str:
-    return timestamp.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 if __name__ == "__main__":

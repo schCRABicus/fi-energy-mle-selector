@@ -29,8 +29,13 @@
 
 ## Phase 4: Contract Simulator & Evaluation
 - [x] Implement the analytical annual cost calculator for Fixed-price offers (`12 * base_fee + sum(fixed_rate * kwh)`).
-- [x] Implement the analytical expected cost and standard deviation ($\Sigma_{\text{spot}} = \sqrt{\sum (c_t \sigma_t)^2}$) calculator for Spot offers.
+- [x] Implement the analytical expected cost and standard deviation calculator for Spot offers. Hourly price errors are modelled as AR(1), so $\Sigma_{\text{spot}}^2 = \sum_{s,t} c_s \sigma_s \, \rho^{|s-t|} \, c_t \sigma_t$; $\rho = 0$ recovers $\sqrt{\sum (c_t \sigma_t)^2}$.
+- [x] Add Finnish VAT (`add_fi_vat`: 24%, 10% from 2022-12-01 to 2023-04-30, 25.5% from 2024-09-01) to the VAT-exclusive model prices before costing VAT-inclusive offers; calculators reject VAT-exclusive offers.
 - [x] Implement the monthly consumption-impact (*kulutusvaikutus*) cost calculator for Hybrid offers.
+- [ ] Freeze the feature tier, network width, and training config using the validation folds only. Read the holdout only in this phase, once.
+- [ ] Train the final `HeteroscedasticModel` on the full development window, estimate the error autocorrelation $\rho$ from its validation residuals (`estimate_error_autocorrelation`), and write the holdout table with `timestamp_utc`, `spot_price_c_kwh`, and `spot_price_std_c_kwh` (VAT added).
+- [ ] No look-ahead: an ex-ante cost forecast may use only inputs known at contract start. Realized holdout weather, wind, and load are not known then, so build the forecast from scenario runs (each development year's inputs replayed on the holdout calendar) and score it against realized costs. The model is a next-hour price model, so a one-hour-ahead path over realized inputs is an oracle, not a forecast.
+- [ ] Note the limitation that the offer catalog is a single snapshot from the scrape date, not the offers that were available at the start of the holdout year.
 - [ ] Evaluate contract rankings across risk-aversion weights ($\lambda \in \{0, 0.5, 1.0, 1.645\}$) on the held-out test year and compare recommended offers against true realized annual costs.
 
 ## Phase 5: Diagnostics & Final Write-Up

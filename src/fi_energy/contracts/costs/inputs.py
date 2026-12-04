@@ -8,6 +8,7 @@ from datetime import datetime
 
 import pyarrow as pa
 
+from fi_energy.contracts.costs.uncertainty import require_autocorrelation
 from fi_energy.contracts.costs.validation import (
     require_ascending,
     require_floating_column,
@@ -97,12 +98,23 @@ class CostInputs:
     supplied, it must contain exactly one row per load row with the same
     timestamps. Use :meth:`from_tables` to build validated inputs from the
     pyarrow tables produced by the data pipeline.
+
+    ``error_autocorrelation`` is the hourly AR(1) coefficient of the
+    standardised price errors (see :mod:`fi_energy.contracts.costs.uncertainty`).
+    The default ``0`` treats every hour as independent, which understates the
+    annual spread of a spot bill; estimate it from validation residuals.
     """
 
     load: tuple[LoadHour, ...]
     spot_prices: tuple[SpotPriceHour, ...] | None = None
+    error_autocorrelation: float = 0.0
 
     def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "error_autocorrelation",
+            require_autocorrelation(self.error_autocorrelation),
+        )
         load = tuple(self.load)
         object.__setattr__(self, "load", load)
         if not load:
@@ -145,12 +157,17 @@ class CostInputs:
         cls,
         load: pa.Table,
         spot_prices: pa.Table | None = None,
+        *,
+        error_autocorrelation: float = 0.0,
     ) -> CostInputs:
         """Builds inputs from the pipeline's pyarrow load/price tables."""
-        load_hours = _read_load(load)
-        if spot_prices is None:
-            return cls(load=load_hours)
-        return cls(load=load_hours, spot_prices=_read_spot_prices(spot_prices))
+        return cls(
+            load=_read_load(load),
+            spot_prices=(
+                None if spot_prices is None else _read_spot_prices(spot_prices)
+            ),
+            error_autocorrelation=error_autocorrelation,
+        )
 
     def require_spot_prices(self) -> tuple[SpotPriceHour, ...]:
         """Returns the spot series or raises if the offer needs one."""

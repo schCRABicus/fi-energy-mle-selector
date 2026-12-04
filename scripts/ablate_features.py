@@ -18,7 +18,6 @@ once, after every tier has been fitted and scored on validation.
 from __future__ import annotations
 
 import argparse
-import json
 import math
 import statistics
 from dataclasses import replace
@@ -51,7 +50,17 @@ from fi_energy.training import (
     holdout_table,
 )
 
-ROOT = Path(__file__).resolve().parents[1]
+from _cli import (
+    ROOT,
+    display,
+    fold_label,
+    hidden_label,
+    iso,
+    parse_folds,
+    parse_hidden,
+    write_json,
+)
+
 
 _DEFAULT_INPUT = ROOT / "data" / "3y" / "dataset" / "hourly_dataset.parquet"
 _DEFAULT_SOURCE = (
@@ -74,7 +83,7 @@ def parse_args() -> argparse.Namespace:
         default=_DEFAULT_INPUT,
         help=(
             "24-feature dataset Parquet "
-            f"(default: {_display(_DEFAULT_INPUT)})."
+            f"(default: {display(_DEFAULT_INPUT)})."
         ),
     )
     parser.add_argument(
@@ -83,14 +92,14 @@ def parse_args() -> argparse.Namespace:
         default=_DEFAULT_SOURCE,
         help=(
             "Aligned hourly source with the raw fundamentals used for lags "
-            f"(default: {_display(_DEFAULT_SOURCE)})."
+            f"(default: {display(_DEFAULT_SOURCE)})."
         ),
     )
     parser.add_argument(
         "--output",
         type=Path,
         default=_DEFAULT_OUTPUT,
-        help=f"Ablation JSON (default: {_display(_DEFAULT_OUTPUT)}).",
+        help=f"Ablation JSON (default: {display(_DEFAULT_OUTPUT)}).",
     )
     parser.add_argument(
         "--folds",
@@ -172,7 +181,7 @@ def main() -> int:
         dataset = pq.read_table(input_path)
         source = pq.read_table(source_path)
         config = MLPConfig(
-            hidden_sizes=_parse_hidden(args.hidden),
+            hidden_sizes=parse_hidden(args.hidden),
             learning_rate=args.learning_rate,
             batch_size=args.batch_size,
             max_epochs=args.epochs,
@@ -183,7 +192,7 @@ def main() -> int:
             seed=args.seed,
         )
         folds = build_folds(DEFAULT_SPLIT)
-        selected = _parse_folds(args.folds, len(folds))
+        selected = parse_folds(args.folds, len(folds))
         tiers = FEATURE_TIERS
         augmented = augment_with_expanded_features(dataset, source)
         common = complete_cases(augmented, tiers[-1].columns)
@@ -228,11 +237,11 @@ def main() -> int:
         record["test_metrics"] = metrics.to_dict()
         record["test_by_month"] = _monthly_metrics(model, test)
         record["test_window"] = {
-            "start_utc": _iso(DEFAULT_SPLIT.holdout_start_utc),
-            "end_utc": _iso(DEFAULT_SPLIT.holdout_end_utc),
+            "start_utc": iso(DEFAULT_SPLIT.holdout_start_utc),
+            "end_utc": iso(DEFAULT_SPLIT.holdout_end_utc),
             "rows": test.num_rows,
-            "first_utc": _iso(pc.min(test[TIMESTAMP_COLUMN]).as_py()),
-            "last_utc": _iso(pc.max(test[TIMESTAMP_COLUMN]).as_py()),
+            "first_utc": iso(pc.min(test[TIMESTAMP_COLUMN]).as_py()),
+            "last_utc": iso(pc.max(test[TIMESTAMP_COLUMN]).as_py()),
         }
         record["final_config"] = model.config.to_dict()
         record["final_history"] = model.history.to_dict()
@@ -244,15 +253,15 @@ def main() -> int:
         raise SystemExit("Ablation check(s) failed: " + ", ".join(failed))
 
     payload = {
-        "generated_at_utc": _iso(generated_at),
+        "generated_at_utc": iso(generated_at),
         "status": "ok",
         "source": {
             "dataset": str(input_path),
             "lag_source": str(source_path),
             "dataset_rows": dataset.num_rows,
             "common_complete_case_rows": common.num_rows,
-            "first_utc": _iso(common[TIMESTAMP_COLUMN][0].as_py()),
-            "last_utc": _iso(common[TIMESTAMP_COLUMN][-1].as_py()),
+            "first_utc": iso(common[TIMESTAMP_COLUMN][0].as_py()),
+            "last_utc": iso(common[TIMESTAMP_COLUMN][-1].as_py()),
         },
         "split": DEFAULT_SPLIT.to_dict(),
         "config": config.to_dict(),
@@ -292,7 +301,7 @@ def main() -> int:
     }
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    _write_json(output_path, payload)
+    write_json(output_path, payload)
     _print_comparison(records, ranking, checks, output_path)
     return 0
 
@@ -534,11 +543,11 @@ def _window(
     table: pa.Table,
 ) -> dict[str, Any]:
     return {
-        "start_utc": _iso(start),
-        "end_utc": _iso(end),
+        "start_utc": iso(start),
+        "end_utc": iso(end),
         "rows": table.num_rows,
-        "first_utc": _iso(pc.min(table[TIMESTAMP_COLUMN]).as_py()),
-        "last_utc": _iso(pc.max(table[TIMESTAMP_COLUMN]).as_py()),
+        "first_utc": iso(pc.min(table[TIMESTAMP_COLUMN]).as_py()),
+        "last_utc": iso(pc.max(table[TIMESTAMP_COLUMN]).as_py()),
     }
 
 
@@ -550,16 +559,16 @@ def _print_header(
     selected: tuple[int, ...],
     tiers: tuple[FeatureTier, ...],
 ) -> None:
-    print(f"dataset   {_display(input_path)}  {table.num_rows:,} common rows")
-    print(f"lags from {_display(source_path)}")
+    print(f"dataset   {display(input_path)}  {table.num_rows:,} common rows")
+    print(f"lags from {display(source_path)}")
     print(
-        f"config    hidden {_hidden_label(config.hidden_sizes)}  "
+        f"config    hidden {hidden_label(config.hidden_sizes)}  "
         f"lr {config.learning_rate:g}  batch {config.batch_size}  "
         f"epochs {config.max_epochs}  patience {config.patience}  "
         f"weight decay {config.weight_decay:g}  dropout {config.dropout:g}",
         flush=True,
     )
-    print(f"folds     {_fold_label(selected)}")
+    print(f"folds     {fold_label(selected)}")
     print(
         "tiers     "
         + "  ".join(f"{tier.key}={len(tier.columns)}" for tier in tiers),
@@ -618,84 +627,7 @@ def _print_comparison(
         + " < ".join(ranking["test_rmse"])
     )
     print(f"checks    {sum(checks.values())}/{len(checks)} ok")
-    print(f"wrote     {_display(output_path)}", flush=True)
-
-
-def _parse_folds(text: str, fold_count: int) -> tuple[int, ...]:
-    value = text.strip().lower()
-    if value == "all":
-        return tuple(range(1, fold_count + 1))
-    selected: set[int] = set()
-    try:
-        for part in value.split(","):
-            part = part.strip()
-            if not part:
-                raise ValueError("empty fold selection")
-            if "-" in part:
-                start_text, end_text = part.split("-", 1)
-                start, end = int(start_text), int(end_text)
-                if start > end:
-                    raise ValueError(f"reversed fold range {part!r}")
-                selected.update(range(start, end + 1))
-            else:
-                selected.add(int(part))
-    except ValueError as exc:
-        raise SystemExit(
-            f"Invalid --folds value {text!r}; use 'all', '1,2,3', or '2-4'."
-        ) from exc
-    invalid = sorted(
-        index for index in selected if not 1 <= index <= fold_count
-    )
-    if invalid:
-        raise SystemExit(
-            f"Fold(s) outside 1..{fold_count}: "
-            + ", ".join(str(index) for index in invalid)
-        )
-    if not selected:
-        raise SystemExit("Select at least one fold.")
-    return tuple(sorted(selected))
-
-
-def _parse_hidden(text: str) -> tuple[int, ...]:
-    try:
-        sizes = tuple(int(part) for part in text.split(",") if part.strip())
-    except ValueError as exc:
-        raise SystemExit(
-            f"Invalid --hidden value {text!r}; use e.g. 64,32."
-        ) from exc
-    if not sizes:
-        raise SystemExit("--hidden must list at least one layer width.")
-    return sizes
-
-
-def _hidden_label(sizes: tuple[int, ...]) -> str:
-    return "x".join(str(size) for size in sizes)
-
-
-def _fold_label(selected: tuple[int, ...]) -> str:
-    if selected == tuple(range(1, len(selected) + 1)):
-        return f"all {len(selected)}"
-    return ",".join(str(index) for index in selected)
-
-
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    temporary = path.with_name(f"{path.name}.tmp")
-    temporary.write_text(
-        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-    temporary.replace(path)
-
-
-def _display(path: Path) -> str:
-    try:
-        return str(path.resolve().relative_to(ROOT))
-    except ValueError:
-        return str(path)
-
-
-def _iso(timestamp: datetime) -> str:
-    return timestamp.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    print(f"wrote     {display(output_path)}", flush=True)
 
 
 if __name__ == "__main__":

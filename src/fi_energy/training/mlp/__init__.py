@@ -1,11 +1,13 @@
 """The PyTorch MLP family.
 
 Shared vocabulary lives here: ``config`` holds ``MLPConfig``, ``dto`` holds the
-``TrainingHistory`` and ``RegressionMetrics`` records, and ``_validation``
-holds the argument validators. The concrete variants live in subpackages.
+``TrainingHistory`` and ``RegressionMetrics`` records, ``_validation``
+holds the argument validators, and ``estimator`` holds ``MLPEstimator`` (the
+shared fitting recipe and checkpoints) and the optimisation loop
+``train_network``. The concrete variants live in subpackages.
 :mod:`fi_energy.training.mlp.baseline` holds the deterministic point forecast:
-``network`` defines the network, tensor conversion, and optimisation loop, and
-``model`` holds the fitted estimator ``BaselineModel``.
+``network`` defines the network and ``model`` holds the fitted estimator
+``BaselineModel``.
 :mod:`fi_energy.training.mlp.heteroscedastic` holds
 ``HeteroscedasticPriceNet``, which predicts a mean and a variance, together
 with ``gaussian_nll_loss`` and the fitted estimator

@@ -23,7 +23,8 @@ from fi_energy.profiles import (
     profile_annual_totals,
 )
 
-ROOT = Path(__file__).resolve().parents[1]
+from _cli import ROOT, display, iso
+
 
 _METADATA_PREFIX = "fi_energy."
 _DEFAULT_INPUT = ROOT / "data" / "3y" / "dataset" / "hourly_dataset.parquet"
@@ -46,14 +47,14 @@ def parse_args() -> argparse.Namespace:
         default=_DEFAULT_INPUT,
         help=(
             "Hourly table with timestamps and Helsinki temperature "
-            f"(default: {_display(_DEFAULT_INPUT)})."
+            f"(default: {display(_DEFAULT_INPUT)})."
         ),
     )
     parser.add_argument(
         "--output",
         type=Path,
         default=_DEFAULT_OUTPUT,
-        help=f"Profile Parquet path (default: {_display(_DEFAULT_OUTPUT)}).",
+        help=f"Profile Parquet path (default: {display(_DEFAULT_OUTPUT)}).",
     )
     parser.add_argument(
         "--csv",
@@ -96,13 +97,13 @@ def main() -> int:
 
     totals = profile_annual_totals(build)
     manifest = {
-        "generated_at_utc": _iso(generated_at),
+        "generated_at_utc": iso(generated_at),
         "status": "ok",
         "source": {
             "path": str(input_path),
             "rows": source.num_rows,
-            "first_utc": _iso(source[TIMESTAMP_COLUMN][0].as_py()),
-            "last_utc": _iso(source[TIMESTAMP_COLUMN][-1].as_py()),
+            "first_utc": iso(source[TIMESTAMP_COLUMN][0].as_py()),
+            "last_utc": iso(source[TIMESTAMP_COLUMN][-1].as_py()),
         },
         "output": {
             "path": str(output_path),
@@ -141,7 +142,7 @@ def main() -> int:
     _write_manifest(manifest_path, manifest)
 
     _print_summary(build, totals, output_path, csv_path)
-    print(f"manifest  {_display(manifest_path)}", flush=True)
+    print(f"manifest  {display(manifest_path)}", flush=True)
     return 0
 
 
@@ -154,7 +155,7 @@ def _schema_metadata(
 ) -> dict[bytes, bytes]:
     values = {
         "profile_model": "finnish_household_hourly_v1",
-        "generated_at_utc": _iso(generated_at),
+        "generated_at_utc": iso(generated_at),
         "source_table": str(source_path),
         "temperature_column": build.temperature_column,
         "base_temperature_c": str(BASE_TEMPERATURE_C),
@@ -231,23 +232,12 @@ def _print_summary(
         flush=True,
     )
     print(
-        f"wrote     {_display(output_path)}  "
+        f"wrote     {display(output_path)}  "
         f"({build.table.num_rows:,} x {build.table.num_columns})",
         flush=True,
     )
     if csv_path is not None:
-        print(f"csv       {_display(csv_path)}", flush=True)
-
-
-def _display(path: Path) -> str:
-    try:
-        return str(path.resolve().relative_to(ROOT))
-    except ValueError:
-        return str(path)
-
-
-def _iso(timestamp: datetime) -> str:
-    return timestamp.astimezone(UTC).isoformat().replace("+00:00", "Z")
+        print(f"csv       {display(csv_path)}", flush=True)
 
 
 if __name__ == "__main__":

@@ -40,7 +40,8 @@ class MonthlyCostCalculator(ContractCostCalculator):
 
     Subclasses declare ``pricing_model`` and implement :meth:`_monthly_cost`;
     this class enforces the model, groups the load into billing months, and
-    aggregates the monthly results.
+    aggregates the monthly results. Offers must be VAT-inclusive, so spot
+    prices must be too (see :func:`~fi_energy.contracts.costs.vat.add_fi_vat`).
     """
 
     pricing_model: ClassVar[PricingModel]
@@ -56,11 +57,30 @@ class MonthlyCostCalculator(ContractCostCalculator):
                 f"{offer.pricing_model.value!r}, expected "
                 f"{self.pricing_model.value!r}."
             )
+        if not offer.vat_included:
+            raise ValueError(
+                f"Offer {offer.id!r} excludes VAT; the calculators compare "
+                "VAT-inclusive prices only."
+            )
         monthly = tuple(
             self._monthly_cost(offer, bucket, inputs)
             for bucket in group_by_utc_month(inputs.load)
         )
-        return aggregate_annual_cost(offer, inputs.load, monthly)
+        return aggregate_annual_cost(
+            offer,
+            inputs.load,
+            monthly,
+            std_energy_eur=self._annual_std_energy(offer, inputs, monthly),
+        )
+
+    def _annual_std_energy(
+        self,
+        offer: RetailOffer,
+        inputs: CostInputs,
+        monthly: tuple[MonthlyContractCost, ...],
+    ) -> float | None:
+        """Returns the annual energy std, or ``None`` to combine months."""
+        return None
 
     @abstractmethod
     def _monthly_cost(
