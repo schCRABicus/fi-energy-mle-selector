@@ -9,6 +9,13 @@ from fi_energy.evaluation.backtest import (
     run_backtest,
     select_hours,
 )
+from fi_energy.evaluation.diagnostics import (
+    CalibrationPoint,
+    WeekWindow,
+    calibration_curve,
+    select_contrast_weeks,
+    week_rows,
+)
 from fi_energy.evaluation.ranking import (
     CostForecast,
     RankedOffer,
@@ -51,6 +58,7 @@ __all__ = [
     "DEFAULT_HIDDEN_WIDTHS",
     "LIMITATIONS",
     "BacktestResult",
+    "CalibrationPoint",
     "CostForecast",
     "FoldScore",
     "OptionScore",
@@ -61,8 +69,10 @@ __all__ = [
     "ReplayScenario",
     "ScenarioCost",
     "ScenarioSummary",
+    "WeekWindow",
     "build_replay_scenarios",
     "build_scenario_loads",
+    "calibration_curve",
     "combine_scenario_costs",
     "common_timestamps",
     "evaluate_ranking",
@@ -80,8 +90,10 @@ __all__ = [
     "run_backtest",
     "score_option",
     "select_best",
+    "select_contrast_weeks",
     "select_hours",
     "shift_to_delivery",
     "spearman_rank_correlation",
     "validation_autocorrelation",
+    "week_rows",
 ]

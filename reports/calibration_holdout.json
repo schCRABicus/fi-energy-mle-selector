@@ -1,0 +1,158 @@
+{
+  "generated_at_utc": "2026-12-05T12:12:05.201066Z",
+  "status": "ok",
+  "source": {
+    "predicted": "/Users/schcrabicus/PycharmProjects/fi-energy-mle-selector/data/3y/models/holdout_spot_prices.parquet",
+    "realized": "/Users/schcrabicus/PycharmProjects/fi-energy-mle-selector/data/3y/models/holdout_realized_prices.parquet"
+  },
+  "figure": "/Users/schcrabicus/PycharmProjects/fi-energy-mle-selector/reports/figures/calibration_holdout.png",
+  "metrics": {
+    "rows": 8604,
+    "nll": 5.1564029462637535,
+    "rmse": 4.961229277769816,
+    "mae": 3.147472963652552,
+    "bias": 1.2576312993082777,
+    "mean_prediction": 5.987126485436309,
+    "mean_target": 7.244757784744587
+  },
+  "points": [
+    {
+      "nominal": 0.05,
+      "empirical": 0.035216178521617854,
+      "z": 0.06270677794321383,
+      "covered": 303,
+      "rows": 8604
+    },
+    {
+      "nominal": 0.1,
+      "empirical": 0.06787540678754068,
+      "z": 0.12566134685507413,
+      "covered": 584,
+      "rows": 8604
+    },
+    {
+      "nominal": 0.15,
+      "empirical": 0.099721059972106,
+      "z": 0.18911842627279238,
+      "covered": 858,
+      "rows": 8604
+    },
+    {
+      "nominal": 0.2,
+      "empirical": 0.13389121338912133,
+      "z": 0.2533471031357998,
+      "covered": 1152,
+      "rows": 8604
+    },
+    {
+      "nominal": 0.25,
+      "empirical": 0.16527196652719664,
+      "z": 0.3186393639643752,
+      "covered": 1422,
+      "rows": 8604
+    },
+    {
+      "nominal": 0.3,
+      "empirical": 0.19525801952580196,
+      "z": 0.3853204664075676,
+      "covered": 1680,
+      "rows": 8604
+    },
+    {
+      "nominal": 0.35,
+      "empirical": 0.22687122268712226,
+      "z": 0.45376219016987956,
+      "covered": 1952,
+      "rows": 8604
+    },
+    {
+      "nominal": 0.4,
+      "empirical": 0.2592980009298001,
+      "z": 0.5244005127080407,
+      "covered": 2231,
+      "rows": 8604
+    },
+    {
+      "nominal": 0.45,
+      "empirical": 0.29567642956764295,
+      "z": 0.5977601260424784,
+      "covered": 2544,
+      "rows": 8604
+    },
+    {
+      "nominal": 0.5,
+      "empirical": 0.3325197582519758,
+      "z": 0.6744897501960817,
+      "covered": 2861,
+      "rows": 8604
+    },
+    {
+      "nominal": 0.55,
+      "empirical": 0.3678521617852162,
+      "z": 0.7554150263604693,
+      "covered": 3165,
+      "rows": 8604
+    },
+    {
+      "nominal": 0.6,
+      "empirical": 0.401906090190609,
+      "z": 0.8416212335729144,
+      "covered": 3458,
+      "rows": 8604
+    },
+    {
+      "nominal": 0.65,
+      "empirical": 0.4386331938633194,
+      "z": 0.93458929107348,
+      "covered": 3774,
+      "rows": 8604
+    },
+    {
+      "nominal": 0.7,
+      "empirical": 0.4812877731287773,
+      "z": 1.0364333894937894,
+      "covered": 4141,
+      "rows": 8604
+    },
+    {
+      "nominal": 0.75,
+      "empirical": 0.5256857275685728,
+      "z": 1.1503493803760079,
+      "covered": 4523,
+      "rows": 8604
+    },
+    {
+      "nominal": 0.8,
+      "empirical": 0.5782194328219433,
+      "z": 1.2815515655446006,
+      "covered": 4975,
+      "rows": 8604
+    },
+    {
+      "nominal": 0.85,
+      "empirical": 0.6298233379823338,
+      "z": 1.439531470938456,
+      "covered": 5419,
+      "rows": 8604
+    },
+    {
+      "nominal": 0.9,
+      "empirical": 0.6809623430962343,
+      "z": 1.6448536269514715,
+      "covered": 5859,
+      "rows": 8604
+    },
+    {
+      "nominal": 0.95,
+      "empirical": 0.7400046490004649,
+      "z": 1.9599639845400534,
+      "covered": 6367,
+      "rows": 8604
+    }
+  ],
+  "checks": {
+    "every_level_below_diagonal": true,
+    "coverage_is_monotone": true,
+    "metrics_are_finite": true
+  }
+}

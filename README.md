@@ -45,8 +45,11 @@ $$\mathcal{L}_{\text{NLL}}(\theta) = \frac{1}{N} \sum_{t=1}^{N} \left( \frac{\bi
 ├── scripts/          # Reproducible pipelines (data, features, training, model selection, final fit, backtest); shared CLI helpers in `_cli.py`
 ├── configs/          # Retail offer catalog
 ├── data/             # Hourly datasets, feature tables, and manifests (git-ignored)
+├── reports/          # Phase 5 figures, diagnostic JSON records, and width-comparison output
 ├── pyproject.toml    # Project metadata, dependencies, packaging, pytest configuration
 ├── uv.lock           # Locked dependency versions
+├── REPORT.md         # Final report: MLE derivation, features, benchmarks, backtest
+├── HOLDOUT_COMPARISON.md  # Plain-language 32×16 vs 64×32 holdout comparison
 ├── README.md
 └── TODO.md           # Project roadmap and implementation checklist
 ```
@@ -288,7 +291,7 @@ The wind group contains `wind_penetration_ratio` (`wind_mw / consumption_mw`, th
 
 The thermal group derives demand features from `helsinki_temperature_c`. `heating_degree_hours` is `max(0, 17 - T)`: each row covers one hour, so the value is also the degree-hours accumulated in that hour, zero on mild hours and null when the temperature is missing. `temp_rolling_24h` and `temp_rolling_72h` are trailing means of the Helsinki temperature (the current hour plus the preceding 23 or 71), so they capture thermal inertia without looking into the future. Null readings inside a window are skipped, and the rolling features stay null until a full window of history exists. The 17 °C base temperature and the rolling policy are recorded in both `manifest.json` and the Parquet schema metadata.
 
-The interaction group multiplies `wind_penetration_ratio` by `heating_degree_hours` to produce `wind_temp_interaction`, which is high only on cold hours with little wind and therefore isolates the scarcity conditions that drive price spikes. It is declared after both producer groups; the catalog rejects any ordering or `subset(...)` that drops one of its inputs. A null in either input yields a null interaction.
+The interaction group multiplies `wind_penetration_ratio` by `heating_degree_hours` to produce `wind_temp_interaction`, which is high on cold hours with a large wind share. Note that this is the product as implemented: a cold, *low-wind* scarcity signal would require `(1 - wind_penetration_ratio) * heating_degree_hours`, so the current feature should be read as a cold-and-windy interaction rather than a scarcity indicator. It is declared after both producer groups; the catalog rejects any ordering or `subset(...)` that drops one of its inputs. A null in either input yields a null interaction.
 
 The calendar group converts each UTC timestamp to `Europe/Helsinki` local time before extracting calendar parts, because Finnish demand and day-ahead prices follow local wall-clock time and public holidays are local calendar days. `sin_hour`/`cos_hour` encode hour of day on a 24-hour circle (midnight at angle zero), `sin_month`/`cos_month` encode month on a 12-month circle (January at angle zero), `is_weekend` flags Saturday and Sunday, and `is_fi_public_holiday` flags Finnish public holidays from the `holidays` package (`country="FI"`). All six are stored as `float32` 0/1 flags or sine/cosine values; the timezone and holiday country are recorded in the manifest and Parquet metadata.
 
@@ -666,7 +669,7 @@ The run uses two 12-month scenarios (`development_year_1`: 2023-12 → 2024-12, 
 | detached house 18,000 kWh | 1.0 | `helen-oy-porssisahko` | 1,326 | 189 | 1,840 | `korpelan-energia-oy-korpela-kesto-kiintea-24-kk` | 46 | 0.881 |
 | detached house 18,000 kWh | 1.645 | `helen-oy-porssisahko` | 1,326 | 189 | 1,840 | `korpelan-energia-oy-korpela-kesto-kiintea-24-kk` | 46 | 0.952 |
 
-Spot is recommended at every risk aversion for both profiles. For the apartment the recommendation is exactly right: it realizes €268/yr, the lowest bill, with zero regret and perfect rank correlation. For the house the recommendation is still the best ex-ante choice, but it realizes €1,840/yr against €1,794/yr for the 24-month fixed Korpela offer — a €46/yr (2.5%) regret. The realised spot bill is about 39% above the €1,326 forecast because the holdout price level was higher than the replayed development years; fixed offers were nonetheless priced even higher ex ante (the cheapest fixed expectation was €1,747), and at λ = 1.645 spot's 95% worst case of €1,637 remained below that. The house ranking's Spearman rises from 0.881 to 0.952 at λ = 1.645 because the risk penalty reorders the fixed and hybrid offers closer to their realized order.
+Spot is recommended at every risk aversion for both profiles. For the apartment the recommendation is exactly right: it realizes €268/yr, the lowest bill, with zero regret and perfect rank correlation. For the house the recommendation is still the best ex-ante choice, but it realizes €1,840/yr against €1,794/yr for the 24-month fixed Korpela offer — a €46/yr (2.5%) regret. The realised spot bill is about 39% above the €1,326 forecast because the holdout price level was higher than the replayed development years; fixed offers were nonetheless priced even higher ex ante (the cheapest fixed expectation was €1,747), and at λ = 1.645 spot's 95% worst case of €1,638 remained below that. The house ranking's Spearman rises from 0.881 to 0.952 at λ = 1.645 because the risk penalty pushes the wind-spot offer below the fixed Korpela offer, matching the realized order more closely.
 
 The JSON and CSV records are `data/3y/evaluation/contract_backtest.json` and `contract_rankings.csv`; the CSV carries every offer's forecast rank, realized rank, expected, standard deviation, risk score, realized cost, and regret for each profile and λ. `fi_energy.evaluation.backtest.LIMITATIONS` records the caveats below, and the JSON embeds them alongside the protocol and checks.
 
@@ -677,6 +680,28 @@ Key limitations, in addition to the stage-specific notes above:
 - The price network forecasts the next hour only. A full-year path inherits its one-hour error process and the validation-estimated ρ, not a long-horizon price model.
 - Load profiles are synthetic shapes calibrated to annual kWh; a real household's hourly consumption, and therefore its spot or hybrid bill, will differ.
 - The first and last holdout hours cannot be priced from both a scenario load and a delivery-hour price, so the backtest trims to the hours every scenario and profile covers; source gaps reduce the common set further to 8,357 hours.
+
+#### Phase 5 diagnostics and final report
+
+[`REPORT.md`](REPORT.md) is the final write-up: the Gaussian MLE derivation, the 24-feature Finnish-grid rationale, validation selection and ablation benchmarks, holdout calibration, contract cost formulas, and the ex-ante backtest with its limitations. The Phase 5 figures are produced by three scripts that share [`scripts/_plotting.py`](scripts/_plotting.py) for the validated palette and chart styling:
+
+- [`scripts/plot_forecast_uncertainty.py`](scripts/plot_forecast_uncertainty.py) draws `mean ± 1.96σ` for the coldest low-wind winter week and the windiest warm summer week. The weeks are selected reproducibly by `select_contrast_weeks` in [`src/fi_energy/evaluation/diagnostics.py`](src/fi_energy/evaluation/diagnostics.py), which requires complete local-calendar weeks.
+- [`scripts/plot_calibration.py`](scripts/plot_calibration.py) plots nominal Gaussian confidence against empirical holdout coverage using `calibration_curve`.
+- [`scripts/plot_contract_costs.py`](scripts/plot_contract_costs.py) plots expected annual cost, the 95% worst case (`expected + 1.645σ`), and the realized bill for every offer and both household profiles.
+- [`scripts/compare_holdout_widths.py`](scripts/compare_holdout_widths.py) reruns the 64×32 domain candidate on the holdout, at both a matched 56-epoch budget and the pipeline’s 190-epoch budget, and writes `reports/holdout_width_comparison.json`. [`HOLDOUT_COMPARISON.md`](HOLDOUT_COMPARISON.md) is the plain-language write-up.
+
+```bash
+uv run python scripts/plot_forecast_uncertainty.py
+uv run python scripts/plot_calibration.py
+uv run python scripts/plot_contract_costs.py
+uv run python scripts/compare_holdout_widths.py
+```
+
+Each run writes a PNG and SVG under `reports/figures/` and a JSON record under `reports/`. The holdout forecast is materially overconfident: nominal 90% intervals cover 68.1% of hours and nominal 95% intervals cover 74.0%. The winter week (30 Jan – 5 Feb 2026, −14.2 °C, 1,768 MW mean wind) covers 40.5% with MAE 12.68 c/kWh; the summer week (6–12 Aug 2026, +17.2 °C, 3,286 MW) covers 100% with MAE 1.65. The contract envelope shows spot's expected and 95% worst-case bills below every fixed alternative for both profiles, with the realized house bill landing between them. The uncertainty plot is an oracle diagnostic — it consumes realized holdout fundamentals — and is not the path used to rank offers.
+
+The post-hoc width check does not change the selected model. At a matched 56-epoch budget, 64×32 has a slightly lower MAE (2.46 vs 2.51 c/kWh native) but worse NLL (7.97 vs 4.93), RMSE (4.09 vs 3.95), level bias, and 95% coverage (67.4% vs 74.0%). At the pipeline's 190-epoch budget it degrades further (NLL 13.63, coverage 60.2%). The holdout has now been used for a second comparison, so [`HOLDOUT_COMPARISON.md`](HOLDOUT_COMPARISON.md) labels the result descriptive rather than a new unbiased selection.
+
+The diagnostic logic is unit-tested in [`tests/test_evaluation_diagnostics.py`](tests/test_evaluation_diagnostics.py); `uv run pytest -q` covers the full suite.
 
 
 ### 5. Add a new fetcher

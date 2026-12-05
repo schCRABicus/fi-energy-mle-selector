@@ -1,0 +1,156 @@
+{
+  "generated_at_utc": "2026-12-05T12:12:04.408337Z",
+  "status": "ok",
+  "source": "/Users/schcrabicus/PycharmProjects/fi-energy-mle-selector/data/3y/evaluation/contract_backtest.json",
+  "figure": "/Users/schcrabicus/PycharmProjects/fi-energy-mle-selector/reports/figures/contract_cost_envelope.png",
+  "risk_aversion": 1.645,
+  "profiles": [
+    {
+      "key": "apartment_2500",
+      "label": "Apartment, 2,500 kWh/year, no electric heating",
+      "annual_kwh": 2500.0,
+      "rows": [
+        {
+          "offer_id": "helen-oy-porssisahko",
+          "pricing_model": "spot",
+          "expected_eur": 217.23737149586822,
+          "std_eur": 14.772402954812769,
+          "worst_case_95_eur": 241.53797435653522,
+          "realized_eur": 267.58479476202393
+        },
+        {
+          "offer_id": "nurmijarven-sahko-oy-porssisahko-tuuli",
+          "pricing_model": "spot",
+          "expected_eur": 232.79336531335485,
+          "std_eur": 14.76749321202973,
+          "worst_case_95_eur": 257.08589164714374,
+          "realized_eur": 283.35940756896173
+        },
+        {
+          "offer_id": "korpelan-energia-oy-korpela-kesto-kiintea-24-kk",
+          "pricing_model": "fixed",
+          "expected_eur": 288.94462982184064,
+          "std_eur": 0.04491852604598989,
+          "worst_case_95_eur": 289.0185207971863,
+          "realized_eur": 290.88462716066465
+        },
+        {
+          "offer_id": "oomi-oy-oomi-jousto-12-kk",
+          "pricing_model": "hybrid",
+          "expected_eur": 333.27336073625247,
+          "std_eur": 0.5879587318821439,
+          "worst_case_95_eur": 334.2405528501986,
+          "realized_eur": 336.26185636050263
+        },
+        {
+          "offer_id": "keravan-energia-oy-joustosahko-luonnonvoima-12-kk",
+          "pricing_model": "hybrid",
+          "expected_eur": 333.4823325395607,
+          "std_eur": 0.5883716478929072,
+          "worst_case_95_eur": 334.4502039003445,
+          "realized_eur": 336.5121885131665
+        },
+        {
+          "offer_id": "porvoon-energia-oy-wind-12-kk-kotimainen-tuulisahko",
+          "pricing_model": "fixed",
+          "expected_eur": 347.3383081984967,
+          "std_eur": 0.05745923128722552,
+          "worst_case_95_eur": 347.43282863396416,
+          "realized_eur": 349.819929159835
+        },
+        {
+          "offer_id": "helen-oy-maaraaikainen-perussahko-12-kk",
+          "pricing_model": "fixed",
+          "expected_eur": 359.7766174568139,
+          "std_eur": 0.05504229536802541,
+          "worst_case_95_eur": 359.8671620326943,
+          "realized_eur": 362.1538527745403
+        },
+        {
+          "offer_id": "vaasan-sahko-myynti-oy-tuulisahko-yleissahko",
+          "pricing_model": "fixed",
+          "expected_eur": 371.7414764733553,
+          "std_eur": 0.05983056464194192,
+          "worst_case_95_eur": 371.8398977521913,
+          "realized_eur": 374.32551353785993
+        }
+      ]
+    },
+    {
+      "key": "detached_house_18000",
+      "label": "Electrically heated detached house, 18,000 kWh/year",
+      "annual_kwh": 18000.0,
+      "rows": [
+        {
+          "offer_id": "helen-oy-porssisahko",
+          "pricing_model": "spot",
+          "expected_eur": 1325.9361166049227,
+          "std_eur": 189.42729634018798,
+          "worst_case_95_eur": 1637.544019084532,
+          "realized_eur": 1840.2700079219367
+        },
+        {
+          "offer_id": "nurmijarven-sahko-oy-porssisahko-tuuli",
+          "pricing_model": "spot",
+          "expected_eur": 1505.8071399200917,
+          "std_eur": 189.42490178957672,
+          "worst_case_95_eur": 1817.4111033639454,
+          "realized_eur": 2025.460126713183
+        },
+        {
+          "offer_id": "korpelan-energia-oy-korpela-kesto-kiintea-24-kk",
+          "pricing_model": "fixed",
+          "expected_eur": 1747.0554771661386,
+          "std_eur": 0.021580455981279556,
+          "worst_case_95_eur": 1747.090977016228,
+          "realized_eur": 1794.2564595439433
+        },
+        {
+          "offer_id": "oomi-oy-oomi-jousto-12-kk",
+          "pricing_model": "hybrid",
+          "expected_eur": 1995.4423541753945,
+          "std_eur": 22.924416126728996,
+          "worst_case_95_eur": 2033.1530187038636,
+          "realized_eur": 2021.725730020825
+        },
+        {
+          "offer_id": "keravan-energia-oy-joustosahko-luonnonvoima-12-kk",
+          "pricing_model": "hybrid",
+          "expected_eur": 2026.737953180967,
+          "std_eur": 22.923977320401796,
+          "worst_case_95_eur": 2064.447895873028,
+          "realized_eur": 2054.0276443867365
+        },
+        {
+          "offer_id": "helen-oy-maaraaikainen-perussahko-12-kk",
+          "pricing_model": "fixed",
+          "expected_eur": 2146.517523796477,
+          "std_eur": 0.026444274486721042,
+          "worst_case_95_eur": 2146.5610246280075,
+          "realized_eur": 2204.3566971264363
+        },
+        {
+          "offer_id": "porvoon-energia-oy-wind-12-kk-kotimainen-tuulisahko",
+          "pricing_model": "fixed",
+          "expected_eur": 2212.53594033435,
+          "std_eur": 0.027605456381934346,
+          "worst_case_95_eur": 2212.5813513100984,
+          "realized_eur": 2272.914861954689
+        },
+        {
+          "offer_id": "vaasan-sahko-myynti-oy-tuulisahko-yleissahko",
+          "pricing_model": "fixed",
+          "expected_eur": 2313.9155188243385,
+          "std_eur": 0.02874472918506399,
+          "worst_case_95_eur": 2313.962803903848,
+          "realized_eur": 2376.7862689559934
+        }
+      ]
+    }
+  ],
+  "checks": {
+    "both_profiles_plotted": true,
+    "every_offer_has_a_row": true,
+    "worst_case_covers_expectation": true
+  }
+}
