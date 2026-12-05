@@ -39,9 +39,10 @@ $$\mathcal{L}_{\text{NLL}}(\theta) = \frac{1}{N} \sum_{t=1}^{N} \left( \frac{\bi
 │       ├── features/         # Phase 2 feature engineering (catalog, groups, 24-feature dataset)
 │       ├── training/         # Phase 3 splits, scaling, baseline and heteroscedastic networks
 │       ├── profiles/         # Standard Finnish household hourly load profiles
-│       └── contracts/        # Offer domain model, sahkonhinta.fi adapter, annual cost calculators
+│       ├── contracts/        # Offer domain model, sahkonhinta.fi adapter, annual cost calculators
+│       └── evaluation/       # Validation-only selection, scenario replay, ex-ante backtest, risk-aware ranking
 ├── tests/            # Offline unit tests and live API integration tests
-├── scripts/          # Reproducible pipelines (Phase 1 data, Phase 2 features/dataset/splits, baseline training, offers); shared CLI helpers in `_cli.py`
+├── scripts/          # Reproducible pipelines (data, features, training, model selection, final fit, backtest); shared CLI helpers in `_cli.py`
 ├── configs/          # Retail offer catalog
 ├── data/             # Hourly datasets, feature tables, and manifests (git-ignored)
 ├── pyproject.toml    # Project metadata, dependencies, packaging, pytest configuration
@@ -506,7 +507,7 @@ Months with fewer rows reflect gaps in the source series and the common-complete
 
 On the 8,485 common holdout rows, the domain set gives the best point accuracy: 4.28 c/kWh, about 5% better than the basic set and 3.5% better than the expanded set. The expanded set is worst on holdout NLL, consistent with uncurated lags and polynomials overfitting. The 6-feature model has the lowest holdout NLL, however, because the larger networks' variance heads predict near-zero variance for a handful of holdout hours and incur enormous NLL penalties; the domain and expanded monthly NLL spike in March–June, and the expanded set also spikes in November. Validation NLL ranks the expanded set first, so the holdout read reverses the validation ranking. The ablation therefore supports the domain features on point accuracy, not on calibration: variance-head overconfidence remains a modelling issue for the Phase 5 diagnostics.
 
-A dedicated fold-level heteroscedastic training script and checkpoint workflow remain.
+The fold-level heteroscedastic selection and final-checkpoint workflow now lives in the Phase 4 sections below (`scripts/select_model.py` and `scripts/train_final_model.py`).
 
 #### Household load profiles
 
@@ -592,7 +593,90 @@ print(cost.expected_eur, cost.std_eur, cost.monthly)
 
 `annual_contract_cost` builds `CostInputs` and dispatches on `offer.pricing_model` through `AnnualContractCostCalculator`; the per-model calculator classes can also be used directly.
 
-The calculators are pure: they do not fit a model or choose a contract. `spot_table` is the caller's forecast or realized price path. A fair backtest uses only inputs known at contract start (see `TODO.md`), and the offer catalog is a single snapshot from its retrieval date, not the offers available when the holdout year began. `spot_table` is the caller's forecast or realized price path; the Phase 4 ranking across risk-aversion weights is still to come.
+The calculators are pure: they do not fit a model or choose a contract. `spot_table` is the caller's forecast or realized price path. A fair backtest uses only inputs known at contract start (see the next three sections), and the offer catalog is a single snapshot from its retrieval date, not the offers available when the holdout year began.
+
+#### Model selection (validation only)
+
+[`src/fi_energy/evaluation/selection.py`](src/fi_energy/evaluation/selection.py) scores every candidate on the same twelve walk-forward validation months. `scripts/select_model.py` sweeps the three feature tiers against widths `32×16`, `64×32`, and `128×64`; all nine candidates see the same 17,105 development complete-case rows, each fold fits its own `FeatureScaler`, and the selection metric is the lowest mean Gaussian validation NLL, with mean RMSE as the tie-break. The development window is read through Parquet filters and the holdout is never opened, so `model_selection.json` records `holdout_read: false`.
+
+```bash
+uv run python scripts/select_model.py
+```
+
+| Tier | Width | Mean validation NLL | NLL std | Mean validation RMSE | Mean validation MAE |
+| --- | :---: | ---: | ---: | ---: | ---: |
+| basic | 32×16 | 1.331 | 0.274 | 3.485 | 2.280 |
+| basic | 64×32 | 1.310 | 0.288 | 3.481 | 2.240 |
+| basic | 128×64 | 1.309 | 0.269 | 3.419 | 2.222 |
+| **domain** | **32×16** | **1.079** | 0.370 | 2.962 | 1.841 |
+| domain | 64×32 | 1.099 | 0.450 | **2.869** | **1.808** |
+| domain | 128×64 | 1.199 | 0.564 | 2.897 | 1.802 |
+| expanded | 32×16 | 1.084 | 0.370 | 2.889 | 1.819 |
+| expanded | 64×32 | 1.171 | 0.523 | 2.878 | 1.841 |
+| expanded | 128×64 | 1.198 | 0.470 | 2.845 | 1.837 |
+
+The frozen configuration is `domain`, 32×16. The margin over `expanded` 32×16 is only 0.005 NLL, well inside the 0.37 fold-to-fold standard deviation, so this is a decision made under uncertainty rather than a decisive result. The selected candidate is also unstable across folds: its best epoch ranges from 2 to 138, and folds 8–9 stop at epoch 2 after 27 epochs, with fold 9 contributing the worst NLL (2.124) and RMSE (5.688). The selection is still holdout-clean and uses one pre-declared metric for all candidates.
+
+The same run computes the out-of-fold standardised residuals `(y − μ) / σ` (8,565 rows) and estimates the AR(1) error autocorrelation, `ρ = 0.8442`, which the cost calculators use for the spot variance.
+
+#### Final model and the one-time holdout read
+
+`scripts/train_final_model.py` reads `model_selection.json`, refits the frozen configuration on the full 24-month development window, and only then reads the holdout once. The epoch budget is the last walk-forward fold's best epoch (56); the final fit uses the development window as both training and validation data, with early stopping disabled beyond that budget.
+
+```bash
+uv run python scripts/train_final_model.py
+```
+
+| Quantity | Value |
+| --- | ---: |
+| Development rows | 17,399 |
+| Features | 24 (`domain`) |
+| Epoch budget | 56 |
+| Error autocorrelation ρ | 0.8442 |
+| Holdout rows | 8,604 |
+| Holdout NLL | 4.929 |
+| Holdout RMSE | 3.953 c/kWh |
+| Holdout MAE | 2.508 c/kWh |
+| Holdout mean target | 5.773 c/kWh |
+| Holdout mean prediction | 4.771 c/kWh |
+| Holdout mean variance | 7.134 (c/kWh)² |
+
+The script writes `heteroscedastic_final.pt`, `final_model.json`, and two delivery-hour price tables: `holdout_spot_prices.parquet` (`timestamp_utc`, `spot_price_c_kwh`, `spot_price_std_c_kwh`) and `holdout_realized_prices.parquet` (`timestamp_utc`, `spot_price_c_kwh`), both VAT-inclusive.
+
+The holdout is materially harder than validation: NLL rises from 1.08 to 4.93 and the model underpredicts the year's mean price by about 1.0 c/kWh. That is an out-of-sample distribution shift, not a selection leak, and it is why the predicted holdout table is only a diagnostic. It is also an **oracle** path: the next-hour model consumes realised holdout fundamentals an hour ahead, which a household does not know at contract start. Offer rankings therefore never use it; they use the scenario replays below.
+
+#### Ex-ante contract backtest
+
+[`src/fi_energy/evaluation/scenarios.py`](src/fi_energy/evaluation/scenarios.py) replays each development year onto the holdout calendar. A holdout hour is matched to a development row by local `Europe/Helsinki` `(month, day, hour, UTC offset)`, never by realised holdout weather, wind, or load; calendar features are then recomputed from the holdout timestamp. [`src/fi_energy/evaluation/backtest.py`](src/fi_energy/evaluation/backtest.py) drives the frozen model once per scenario, rebuilds each household load profile from that scenario's replayed weather, prices every offer under every scenario, and combines the scenario costs with the law of total variance: `E = mean(E_s)`, `Var = mean(Var_s) + mean((E_s − E)²)`.
+
+```bash
+uv run python scripts/backtest_contracts.py
+```
+
+The run uses two 12-month scenarios (`development_year_1`: 2023-12 → 2024-12, `development_year_2`: 2024-12 → 2025-12). Source gaps and the delivery-hour boundary trim the comparison to 8,357 of the 8,604 holdout hours. Offers are ranked by `E[cost] + λ · SD[cost]` and then scored against the bill each offer really produced on the holdout:
+
+| Profile | λ | Recommended | E[€/yr] | SD[€/yr] | Realized[€/yr] | Best realized | Regret[€/yr] | Spearman |
+| --- | ---: | :--- | ---: | ---: | ---: | :--- | ---: | ---: |
+| apartment 2,500 kWh | 0 | `helen-oy-porssisahko` | 217 | 15 | 268 | `helen-oy-porssisahko` | 0 | 1.000 |
+| apartment 2,500 kWh | 0.5 | `helen-oy-porssisahko` | 217 | 15 | 268 | `helen-oy-porssisahko` | 0 | 1.000 |
+| apartment 2,500 kWh | 1.0 | `helen-oy-porssisahko` | 217 | 15 | 268 | `helen-oy-porssisahko` | 0 | 1.000 |
+| apartment 2,500 kWh | 1.645 | `helen-oy-porssisahko` | 217 | 15 | 268 | `helen-oy-porssisahko` | 0 | 1.000 |
+| detached house 18,000 kWh | 0 | `helen-oy-porssisahko` | 1,326 | 189 | 1,840 | `korpelan-energia-oy-korpela-kesto-kiintea-24-kk` | 46 | 0.881 |
+| detached house 18,000 kWh | 0.5 | `helen-oy-porssisahko` | 1,326 | 189 | 1,840 | `korpelan-energia-oy-korpela-kesto-kiintea-24-kk` | 46 | 0.881 |
+| detached house 18,000 kWh | 1.0 | `helen-oy-porssisahko` | 1,326 | 189 | 1,840 | `korpelan-energia-oy-korpela-kesto-kiintea-24-kk` | 46 | 0.881 |
+| detached house 18,000 kWh | 1.645 | `helen-oy-porssisahko` | 1,326 | 189 | 1,840 | `korpelan-energia-oy-korpela-kesto-kiintea-24-kk` | 46 | 0.952 |
+
+Spot is recommended at every risk aversion for both profiles. For the apartment the recommendation is exactly right: it realizes €268/yr, the lowest bill, with zero regret and perfect rank correlation. For the house the recommendation is still the best ex-ante choice, but it realizes €1,840/yr against €1,794/yr for the 24-month fixed Korpela offer — a €46/yr (2.5%) regret. The realised spot bill is about 39% above the €1,326 forecast because the holdout price level was higher than the replayed development years; fixed offers were nonetheless priced even higher ex ante (the cheapest fixed expectation was €1,747), and at λ = 1.645 spot's 95% worst case of €1,637 remained below that. The house ranking's Spearman rises from 0.881 to 0.952 at λ = 1.645 because the risk penalty reorders the fixed and hybrid offers closer to their realized order.
+
+The JSON and CSV records are `data/3y/evaluation/contract_backtest.json` and `contract_rankings.csv`; the CSV carries every offer's forecast rank, realized rank, expected, standard deviation, risk score, realized cost, and regret for each profile and λ. `fi_energy.evaluation.backtest.LIMITATIONS` records the caveats below, and the JSON embeds them alongside the protocol and checks.
+
+Key limitations, in addition to the stage-specific notes above:
+
+- The offer catalog is a single snapshot from its scrape date, not the set of offers actually available when the holdout year began; prices, margins, and campaign terms may differ from what a household could have signed.
+- Two replayed years cannot represent the full distribution of weather, wind, and load. The between-scenario spread is coarse, and the paths are historical analogues rather than a probabilistic weather forecast.
+- The price network forecasts the next hour only. A full-year path inherits its one-hour error process and the validation-estimated ρ, not a long-horizon price model.
+- Load profiles are synthetic shapes calibrated to annual kWh; a real household's hourly consumption, and therefore its spot or hybrid bill, will differ.
+- The first and last holdout hours cannot be priced from both a scenario load and a delivery-hour price, so the backtest trims to the hours every scenario and profile covers; source gaps reduce the common set further to 8,357 hours.
 
 
 ### 5. Add a new fetcher
