@@ -10,6 +10,11 @@ retained where they explain the promotion. The validation comparisons, the
 promotion, and its holdout confirmation are in
 [Iteration 2](#iteration-2-validation-comparisons-and-promotion).
 
+In train/validation/test terms, each fold's training prefix is the training set,
+its validation month is the validation set, and the 12-month holdout is the
+out-of-time test set. The development window as a whole is not a training set:
+it contains both training and validation months and is used for the final refit.
+
 ## Retail offer catalog
 
 [`configs/offers.json`](../configs/offers.json) holds eight household offers digitized from the sahkonhinta.fi consumer API (operated by Energiavirasto): two fixed, two 100% wind fixed, one spot, one 100% wind spot, and two hybrid *kulutusvaikutus* products. Each offer records its provider, contract term, energy source, prices, and provenance (product id, product URL, raw API pricing model); the top level records the postal code and retrieval timestamp.

@@ -4,7 +4,10 @@ Phase 3 trains deterministic and probabilistic networks on the chronological
 walk-forward folds. Phase 4 selects one configuration on validation data only,
 then refits it on the full development window before the holdout is read. The
 scientific narrative is in [`REPORT.md`](../REPORT.md); this guide covers how the
-code is organised and how to reproduce each step.
+code is organised and how to reproduce each step. Sections below describe the
+Phase 4 `domain`-tier selection; Iteration 2 later promoted a 34-feature
+`price_history` 128×64 model, documented in
+[Iteration 2](#iteration-2-price-history-promotion).
 
 ## Baseline MLP (PyTorch)
 
@@ -96,6 +99,8 @@ On the 8,485 common holdout rows, the domain set gives the best point accuracy: 
 
 ## Model selection (validation only)
 
+In train/validation/test terms, each fold's training prefix is the training set, its validation month is the validation set, and the 12-month holdout is the out-of-time test set. The development window as a whole is not a training set: it contains both training and validation months and is used for the final refit.
+
 [`src/fi_energy/evaluation/selection.py`](../src/fi_energy/evaluation/selection.py) scores every candidate on the same twelve walk-forward validation months. [`scripts/select_model.py`](../scripts/select_model.py) sweeps the three feature tiers against widths `32×16`, `64×32`, and `128×64`; all nine candidates see the same 17,105 development complete-case rows, each fold fits its own `FeatureScaler`, and the selection metric is the lowest mean Gaussian validation NLL, with mean RMSE as the tie-break. The development window is read through Parquet filters and the holdout is never opened, so `model_selection.json` records `holdout_read: false`.
 
 ```bash
@@ -114,13 +119,15 @@ uv run python scripts/select_model.py
 | expanded | 64×32 | 1.171 | 0.523 | 2.878 | 1.841 |
 | expanded | 128×64 | 1.198 | 0.470 | 2.845 | 1.837 |
 
-The frozen configuration is `domain`, 32×16. The margin over `expanded` 32×16 is only 0.005 NLL, well inside the 0.37 fold-to-fold standard deviation, so this is a decision made under uncertainty rather than a decisive result. The selected candidate is also unstable across folds: its best epoch ranges from 2 to 138, and folds 8–9 stop at epoch 2 after 27 epochs, with fold 9 contributing the worst NLL (2.124) and RMSE (5.688). The selection is still holdout-clean and uses one pre-declared metric for all candidates.
+The selected configuration in this nine-candidate sweep is `domain`, 32×16. The margin over `expanded` 32×16 is only 0.005 NLL, well inside the 0.37 fold-to-fold standard deviation, so this is a decision made under uncertainty rather than a decisive result. The selected candidate is also unstable across folds: its best epoch ranges from 2 to 138, and folds 8–9 stop at epoch 2 after 27 epochs, with fold 9 contributing the worst NLL (2.124) and RMSE (5.688). The selection is still holdout-clean and uses one pre-declared metric for all candidates. Iteration 2 later reran the sweep with a price-history tier and promoted `price_history` 128×64; that selection supersedes this one.
 
 The same run computes the out-of-fold standardised residuals `(y − μ) / σ` (8,565 rows) and estimates the AR(1) error autocorrelation, `ρ = 0.8442`, which the cost calculators use for the spot variance.
 
-## Final model and the one-time holdout read
+## Final model and the holdout read (Phase 4 baseline)
 
-[`scripts/train_final_model.py`](../scripts/train_final_model.py) reads `model_selection.json`, refits the frozen configuration on the full 24-month development window, and only then reads the holdout once. The epoch budget is the last walk-forward fold's best epoch (56); the final fit uses the development window as both training and validation data, with early stopping disabled beyond that budget.
+This section documents the Phase 4 `domain` 32×16 fit. The promoted production model is refit and confirmed in [Iteration 2](#iteration-2-price-history-promotion) below.
+
+[`scripts/train_final_model.py`](../scripts/train_final_model.py) reads `model_selection.json`, refits the selected configuration on the full 24-month development window, and only then reads the holdout. The epoch budget is the last walk-forward fold's best epoch (56); the final fit uses the development window as both training and validation data, with early stopping disabled beyond that budget.
 
 ```bash
 uv run python scripts/train_final_model.py
@@ -143,3 +150,33 @@ uv run python scripts/train_final_model.py
 The script writes `heteroscedastic_final.pt`, `final_model.json`, and two delivery-hour price tables: `holdout_spot_prices.parquet` (`timestamp_utc`, `spot_price_c_kwh`, `spot_price_std_c_kwh`) and `holdout_realized_prices.parquet` (`timestamp_utc`, `spot_price_c_kwh`), both VAT-inclusive.
 
 The holdout is materially harder than validation: NLL rises from 1.08 to 4.93 and the model underpredicts the year's mean price by about 1.0 c/kWh. That is an out-of-sample distribution shift, not a selection leak, and it is why the predicted holdout table is only a diagnostic. It is also an **oracle** path: the next-hour model consumes realised holdout fundamentals an hour ahead, which a household does not know at contract start. Offer rankings therefore never use it; they use the scenario replays in [Evaluation](evaluation.md).
+
+## Iteration 2: price-history promotion
+
+The Phase 4 holdout gap was a regime shift that the `domain` model could not see coming, because none of its 24 features carries the current price level. [`src/fi_energy/features/ablation.py`](../src/fi_energy/features/ablation.py) therefore defines a `price_history` tier: the 24 domain features plus ten past-only spot-price features (current hour, 1h/2h/24h/168h lags, the 1h change, and 24h/168h trailing means and population standard deviations). Every lag is an exact timestamp lookup, so missing intermediate hours stay null and no future row can enter an input. The tier definition and its leakage tests are described in [Features](features.md#price-history-features-iteration-2).
+
+Selection reruns the same twelve-fold protocol on the price-history tier, using `prepare_feature_table` to append the generated columns before the common complete-case filter. On 17,346 development rows:
+
+```bash
+uv run python scripts/select_model.py --tiers price_history \
+  --widths "32,16;64,32;128,64" \
+  --output data/3y/models/model_selection_price_history.json
+```
+
+| Width | Mean validation NLL | Mean validation RMSE | Mean validation MAE |
+| --- | ---: | ---: | ---: |
+| 32×16 | 0.3157 | 1.6234 | 0.9034 |
+| 64×32 | 0.2453 | 1.5699 | 0.8568 |
+| **128×64** | **0.2064** | **1.5395** | **0.8410** |
+
+`price_history` 128×64 is promoted; the promoted record is copied to `model_selection.json`, and `model_selection_price_history.json` keeps the tier-specific run as provenance. [`scripts/train_final_model.py`](../scripts/train_final_model.py) then refits it on the full development window (17,346 rows, 34 features, 21 epochs) and reads the holdout once, producing ρ = 0.2627 and the same set of checkpoint and price-table artifacts.
+
+| Quantity | `domain` 32×16 | `price_history` 128×64 |
+| --- | ---: | ---: |
+| Holdout rows | 8,604 | 8,604 |
+| Holdout NLL (VAT-exclusive native) | 4.929 | **0.393** |
+| Holdout RMSE | 3.953 c/kWh | **1.425 c/kWh** |
+| Holdout MAE | 2.508 c/kWh | **0.828 c/kWh** |
+| 50 / 80 / 90 / 95% coverage | 33.3 / 57.8 / 68.1 / 74.0% | **53.0 / 81.4 / 89.5 / 93.4%** |
+
+The calibration failure disappears because the current-price input lets both the mean and the variance track the price level. The contract backtest is rerun on 8,304 common hours (53 fewer than the domain model because price-history completeness drops a few development hours); spot remains the recommendation at every risk weight for both profiles, with a €51/yr regret for the detached house. The holdout had already been read for the Phase 4 diagnostics and the width comparison, so this is a post-hoc confirmation, not an untouched test-set result. `scripts/evaluate_uncertainty.py` and the archived `domain_32x16` artifacts preserve the earlier comparison; the full write-up is in [`REPORT.md`](../REPORT.md) §12.

@@ -2,7 +2,9 @@
 
 Phase 2 turns the cleaned Phase 1 table into the 24-feature training dataset,
 the chronological walk-forward split, and the two household load profiles used
-by the contract simulator.
+by the contract simulator. Iteration 2 adds ten past-only spot-price features on
+top of the 24; the resulting 34-feature `price_history` tier is the production
+model.
 
 ## Phase 2 feature table
 
@@ -67,6 +69,14 @@ The builder uses a strict complete-case policy: any row with a null, NaN, or inf
 
 The Parquet file also carries the feature list, target definition, and check results as `fi_energy.*` schema metadata; `manifest.json` adds per-feature null counts, min/mean/max, and the complete-case policy.
 
+## Price-history features (Iteration 2)
+
+`price_history` extends the 24 domain features with ten past-only spot-price columns: `spot_price_lag_0h`, `spot_price_lag_1h`, `spot_price_lag_2h`, `spot_price_lag_24h`, `spot_price_lag_168h`, `spot_price_change_1h`, `spot_price_mean_24h`, `spot_price_std_24h`, `spot_price_mean_168h`, and `spot_price_std_168h`. They are generated on demand by `prepare_feature_table` in [`src/fi_energy/evaluation/selection.py`](../src/fi_energy/evaluation/selection.py), with the tier defined alongside the other tiers in [`src/fi_energy/features/ablation.py`](../src/fi_energy/features/ablation.py).
+
+The lags are exact timestamp lookups against the cleaned price series, not row shifts, so a missing intermediate hour stays null instead of silently reading an older row, and a feature at hour `t` can only read prices at or before `t`. The rolling means and standard deviations use the previous 24 or 168 hours; the change uses the 1h lag. There is no future-row access, and the target itself is excluded from the features.
+
+These are derived at selection and replay time rather than stored in the Phase 2 `hourly_dataset.parquet`, so `build_dataset.py` and the 24-feature dataset are unchanged. The tier's complete-case development table has 17,346 of 17,399 rows; the holdout keeps all 8,604 hours. The promoted `price_history` 128×64 model is documented in [Modeling](modeling.md#iteration-2-price-history-promotion), and the leakage tests are in [`tests/test_price_history.py`](../tests/test_price_history.py).
+
 ## Chronological split (walk-forward + holdout)
 
 [`src/fi_energy/training/splits.py`](../src/fi_energy/training/splits.py) defines the Phase 3 model-selection split. The target is the next hour's spot price, so adjacent rows are near duplicates; a random or season-stratified split would leak and inflate accuracy. The plan is therefore blocked in time:
@@ -74,9 +84,9 @@ The Parquet file also carries the feature list, target definition, and check res
 | Window | UTC range | Months | Purpose |
 | --- | --- | ---: | --- |
 | Development | 2023-12-01 → 2025-12-01 | 24 | expanding-window walk-forward folds and final fitting |
-| Holdout | 2025-12-01 → 2026-12-01 | 12 | single-shot backtest, including December–February |
+| Holdout | 2025-12-01 → 2026-12-01 | 12 | out-of-time test split for backtests and post-hoc confirmations, including December–February |
 
-The development window is cut into 12 one-month folds. Fold *k* trains on everything from 2023-12-01 up to its validation month and validates that month, so the training prefix grows from 12 to 23 months and every calendar month from December 2024 through November 2025 is validated exactly once. Model selection sees a full seasonal cycle and a mean ± standard deviation across folds, instead of tuning early stopping on one winter block. The holdout is the most recent 12 months, spans all four seasons, and is never used for fitting, scaling, or early stopping; the Phase 4 annual-cost comparison is therefore a genuine 12-month backtest.
+The development window is cut into 12 one-month folds. Fold *k* trains on everything from 2023-12-01 up to its validation month and validates that month, so the training prefix grows from 12 to 23 months and every calendar month from December 2024 through November 2025 is validated exactly once. Model selection sees a full seasonal cycle and a mean ± standard deviation across folds, instead of tuning early stopping on one winter block. The holdout is the most recent 12 months, spans all four seasons, and is never used for fitting, scaling, or early stopping; in train/validation/test terms it is the test set, while each fold's validation month is the validation set. The Phase 4 annual-cost comparison is therefore a genuine 12-month backtest. The holdout has since been read for post-hoc model comparisons, so results reported on it are descriptive confirmations rather than a single untouched test run.
 
 `assign_splits` labels every row with a role and, for validation rows, a fold:
 
@@ -105,7 +115,7 @@ uv run python scripts/build_splits.py --input data/3y/dataset/hourly_dataset.par
 
 The plan is declared by `DEFAULT_SPLIT` (a frozen `TimeSplitSpec`) and rebuilt deterministically from the same dataset. Construction rejects non-month-aligned or out-of-order windows and windows that cannot tile exactly; for example, `validation_months=2` produces six two-month folds, while a 12-month remainder and five-month blocks are rejected.
 
-`train.parquet` (17,399 × 28) holds the 24-month development window — `train_only` plus `validation` rows — with every dataset column plus `split_role` and `split_fold`; filter `split_fold` to reproduce the 12 walk-forward folds during model selection, and train the final model on the whole file. `test.parquet` (8,604 × 28) is the untouched 12-month holdout. The 44-hour November 2023 stub is in neither file, and the two files never overlap. `hourly_split_assignments.parquet` remains the thin three-column index over the full dataset.
+`train.parquet` (17,399 × 28) holds the 24-month development window — `train_only` plus `validation` rows — with every dataset column plus `split_role` and `split_fold`; filter `split_fold` to reproduce the 12 walk-forward folds during model selection, and train the final model on the whole file. `test.parquet` (8,604 × 28) is the held-out 12-month test split. The 44-hour November 2023 stub is in neither file, and the two files never overlap. `hourly_split_assignments.parquet` remains the thin three-column index over the full dataset.
 
 `fold_tables(table, k)` returns one fold's `(training, validation)` tables by half-open UTC windows, and `development_table` / `holdout_table` return the two outermost windows. `FeatureScaler.fit(table, FEATURE_COLUMNS)` estimates one `ColumnStatistics(column, mean, stddev)` per feature, keyed by column name, and returns a frozen, serialisable scaler; `scaler.standardize(table)` replays `(x − mean) / scale` on those columns and leaves the timestamp and target untouched. Fit it on each fold's training rows and standardise that fold's validation rows, then fit once more on the full development window for the holdout model. `scale` is the population standard deviation (`ddof=0`), or 1 for a zero-variance column, which then becomes all zeros.
 

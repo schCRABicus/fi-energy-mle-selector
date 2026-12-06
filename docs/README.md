@@ -15,7 +15,7 @@ guides below go deeper by pipeline phase.
 ## Results and project records
 
 - [`REPORT.md`](../REPORT.md) — the scientific write-up: MLE derivation, features, benchmarks, backtest, and limitations.
-- [`HOLDOUT_COMPARISON.md`](../HOLDOUT_COMPARISON.md) — plain-language 32×16 vs 64×32 holdout comparison.
+- [`HOLDOUT_COMPARISON.md`](../HOLDOUT_COMPARISON.md) — historical plain-language 32×16 vs 64×32 domain-tier holdout comparison.
 - [`TODO.md`](../TODO.md) — phase-by-phase implementation record.
 - [`CONTRIBUTING.md`](../CONTRIBUTING.md) — development setup, tests, and how to add a data source.
 
@@ -49,7 +49,7 @@ guides below go deeper by pipeline phase.
 ├── pyproject.toml    # Project metadata, dependencies, packaging, pytest configuration
 ├── uv.lock           # Locked dependency versions
 ├── REPORT.md         # Final report: MLE derivation, features, benchmarks, backtest
-├── HOLDOUT_COMPARISON.md  # Plain-language 32×16 vs 64×32 holdout comparison
+├── HOLDOUT_COMPARISON.md  # Historical 32×16 vs 64×32 domain-tier holdout comparison
 ├── CONTRIBUTING.md   # Local setup, tests, and contributor guide
 ├── README.md
 └── TODO.md           # Project roadmap and implementation checklist

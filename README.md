@@ -2,22 +2,22 @@
 
 A probabilistic deep learning framework that forecasts hourly Finnish electricity spot-price distributions and recommends retail electricity contracts (Fixed, 100% Wind Fixed, Spot, 100% Wind Spot, and Hybrid/*Kulutusvaikutus*) under user-defined risk preferences.
 
-A heteroscedastic MLP predicts both the conditional mean $\mu_\theta(x_t)$ and variance $\sigma_\theta^2(x_t)$ of the Nord Pool FI spot price and is trained by Gaussian negative log-likelihood. The configuration is selected on twelve chronological walk-forward validation folds, frozen, and only then evaluated once on the following 12-month holdout. Contract recommendations are made before the year starts by replaying development-year weather and load scenarios; realised holdout weather is never an input.
+A heteroscedastic MLP predicts both the conditional mean $\mu_\theta(x_t)$ and variance $\sigma_\theta^2(x_t)$ of the Nord Pool FI spot price and is trained by Gaussian negative log-likelihood. The configuration is selected on twelve chronological walk-forward validation folds and frozen before any holdout evaluation; the following 12-month holdout is the out-of-time test set. Contract recommendations are made before the year starts by replaying development-year weather and load scenarios; realised holdout weather is never an input. Because the holdout has since been consulted for later model comparisons, its results are reported as post-hoc confirmations rather than a single unbiased final exam.
 
 ## Headline results
 
 | Result | Value |
 | --- | --- |
-| Selected configuration | `domain` features (24), 32×16 MLP |
-| Validation (12 folds) | mean Gaussian NLL 1.079; RMSE 2.962 c/kWh |
-| Holdout (8,604 hours) | NLL 4.929; RMSE 3.953 c/kWh; MAE 2.508 c/kWh |
-| Holdout calibration | nominal 90% intervals cover 68.1%; nominal 95% cover 74.0% |
-| Apartment, 2,500 kWh/yr | spot recommended; expected €217/yr; realised €268/yr; regret €0; Spearman ρ 1.000 |
-| Detached house, 18,000 kWh/yr | spot recommended; expected €1,326/yr; realised €1,840/yr; regret €46/yr; Spearman ρ 0.881–0.952 |
+| Selected configuration | `price_history` features (34), 128×64 MLP |
+| Validation (12 folds) | mean Gaussian NLL 0.206; RMSE 1.539 c/kWh |
+| Holdout (8,604 hours) | NLL 0.393; RMSE 1.425 c/kWh; MAE 0.828 c/kWh |
+| Holdout calibration | nominal 90% intervals cover 89.5%; nominal 95% cover 93.4% |
+| Apartment, 2,500 kWh/yr | spot recommended; expected €221/yr; realised €267/yr; regret €0; Spearman ρ 1.000 |
+| Detached house, 18,000 kWh/yr | spot recommended; expected €1,353/yr; realised €1,833/yr; regret €51/yr; Spearman ρ 0.881–0.952 |
 
 *Expected* is the forecast annual bill from the two replayed development-year scenarios; *realised* is the actual bill the same offer produces on the holdout price path. *Regret* is the realised bill minus the cheapest realised offer, so zero regret means the recommendation turned out to be the cheapest option. *Spearman ρ* is the rank correlation between the forecast and realised orderings of the eight offers (1.0 = identical order). See the [evaluation guide](docs/evaluation.md#forecast-vs-actual-contract-backtest) for the full table and definitions.
 
-The model underpredicts the holdout price level and is overconfident out of sample. Spot is still the recommendation because every fixed offer had a higher forecast bill. See [REPORT.md](REPORT.md) for the full evaluation and [HOLDOUT_COMPARISON.md](HOLDOUT_COMPARISON.md) for a post-hoc 32×16 vs 64×32 holdout check.
+The promoted model's holdout calibration is close to nominal and it tracks the holdout price level far better than the earlier `domain` 32×16 baseline, which underpriced the year and covered only 74% at the 95% level. Spot is the recommendation for both profiles because every fixed offer had a higher forecast bill; the house still costs €51/yr more than the cheapest fixed offer after the fact. See [REPORT.md](REPORT.md) §12 for the promotion and its post-hoc confirmation, and [HOLDOUT_COMPARISON.md](HOLDOUT_COMPARISON.md) for the earlier, now-historical 32×16 vs 64×32 domain comparison.
 
 ## Model in one equation
 
@@ -45,7 +45,10 @@ uv run python scripts/build_features.py
 uv run python scripts/build_dataset.py
 uv run python scripts/build_splits.py
 uv run python scripts/build_load_profiles.py
-uv run python scripts/select_model.py
+uv run python scripts/select_model.py --tiers price_history \
+  --widths "32,16;64,32;128,64" \
+  --output data/3y/models/model_selection_price_history.json
+cp data/3y/models/model_selection_price_history.json data/3y/models/model_selection.json
 uv run python scripts/train_final_model.py
 uv run python scripts/backtest_contracts.py
 ```
@@ -68,7 +71,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for test commands and development setup.
 1. **Ingest** — pull Fingrid grid data, FMI weather, and Nord Pool spot prices onto one UTC hourly index, fill short gaps, and record every correction in a manifest. [Data sources](docs/data-sources.md)
 2. **Engineer** — derive 24 features (wind ratios, thermal demand, calendar encodings, and raw fundamentals) and build the next-hour target with leakage checks. [Features](docs/features.md)
 3. **Model** — train a deterministic baseline and a heteroscedastic MLP that predicts mean and variance by Gaussian NLL. [Modeling](docs/modeling.md)
-4. **Select and freeze** — score nine candidates on twelve walk-forward validation folds, freeze one configuration, then read the holdout once.
+4. **Select and freeze** — score candidate tiers and widths on twelve walk-forward validation folds, freeze the winner, then evaluate the holdout; later model comparisons are reported as post-hoc confirmations.
 5. **Backtest** — replay development-year weather and load on the holdout calendar, price every offer including Finnish VAT and AR(1) hourly error correlation, and rank by `E[cost] + λ · SD[cost]`. [Evaluation](docs/evaluation.md)
 
 ## Data sources
@@ -83,7 +86,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for test commands and development setup.
 | Document | Contents |
 | --- | --- |
 | [REPORT.md](REPORT.md) | Scientific write-up: MLE derivation, feature rationale, benchmarks, holdout diagnostics, backtest, limitations |
-| [HOLDOUT_COMPARISON.md](HOLDOUT_COMPARISON.md) | Plain-language 32×16 vs 64×32 holdout comparison |
+| [HOLDOUT_COMPARISON.md](HOLDOUT_COMPARISON.md) | Historical plain-language 32×16 vs 64×32 domain-tier holdout comparison |
 | [docs/data-sources.md](docs/data-sources.md) | Fetchers, snapshots, full pull, incremental refresh |
 | [docs/features.md](docs/features.md) | Feature catalog, dataset, chronological split, load profiles |
 | [docs/modeling.md](docs/modeling.md) | Networks, ablation, model selection, final fit |
@@ -110,11 +113,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for test commands and development setup.
 
 ## Limitations
 
-- **Forecast calibration is poor.** Nominal 95% intervals cover 74% of holdout hours; the variance head is too narrow, especially in high-price months.
-- **One holdout year.** The selection margin over the runner-up is smaller than the fold-to-fold standard deviation, and the best epoch is unstable across folds.
+- **Tail calibration is still imperfect.** The promoted model covers 93.4% at the nominal 95% level, but Gaussian tails still understate the most extreme winter hours; the earlier `domain` model covered only 74% and is retained as the failure case.
+- **One holdout year.** The holdout has been read for several post-hoc comparisons, so holdout results are descriptive rather than a single unbiased test. Selection margins can also be smaller than the fold-to-fold standard deviation, and the best epoch is unstable across folds.
 - **No seed averaging.** Ensembling or averaging across seeds is the most obvious stability improvement and is not implemented.
 - **The contract backtest uses two replayed development years**, not a probabilistic weather forecast; the between-scenario spread is coarse.
 - **The offer catalog is a single snapshot**, and load profiles are synthetic shapes calibrated to annual kWh.
-- **The 64×32 holdout comparison is post-hoc** — the holdout had already been read for the selected model.
+- **The width comparison and price-history confirmation are post-hoc** — the holdout had already been read for the initial selected model.
 
 Full caveats are in [REPORT.md](REPORT.md) §10.

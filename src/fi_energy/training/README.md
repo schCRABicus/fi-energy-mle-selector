@@ -5,7 +5,7 @@ a deterministic PyTorch baseline, and a probabilistic heteroscedastic network.
 It has three responsibilities:
 
 1. **Split** the three-year dataset into a season-balanced development window
-   and an untouched 12-month holdout, then into monthly walk-forward folds.
+   and a held-out 12-month test split, then into monthly walk-forward folds.
 2. **Standardise** features with statistics fitted on training rows only.
 3. **Train and evaluate** the baseline MLP on every fold, and define, fit, and
    evaluate the heteroscedastic network with Gaussian NLL. The feature
