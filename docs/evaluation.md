@@ -1,0 +1,110 @@
+# Offers, contract costs, backtest, and diagnostics
+
+Phase 4 turns forecast price distributions into annual contract costs and ranks
+offers under risk aversion. Phase 5 adds calibration, uncertainty, and cost
+diagnostics. The empirical results are written up in [`REPORT.md`](../REPORT.md).
+
+## Retail offer catalog
+
+[`configs/offers.json`](../configs/offers.json) holds eight household offers digitized from the sahkonhinta.fi consumer API (operated by Energiavirasto): two fixed, two 100% wind fixed, one spot, one 100% wind spot, and two hybrid *kulutusvaikutus* products. Each offer records its provider, contract term, energy source, prices, and provenance (product id, product URL, raw API pricing model); the top level records the postal code and retrieval timestamp.
+
+```bash
+uv run python scripts/digitize_offers.py                       # live API, postal code 00100
+uv run python scripts/digitize_offers.py --input /tmp/products.json \
+    --retrieved-at 2026-11-28T12:48:50Z
+```
+
+The script fetches `/api/productlist/{postal_code}` (or reads a saved payload) and keeps the curated product ids in `SELECTION`, paired with the comparison category each one represents. [`src/fi_energy/contracts/offers.py`](../src/fi_energy/contracts/offers.py) defines the strict schema: top-level `schema_version`, `source`, and `offers`. Prices are VAT-inclusive — monthly fee in EUR/month, fixed and hybrid energy prices in c/kWh, and spot retailer margin in c/kWh. Hybrid offers carry a `consumption_impact` block defining `spot_timing_deviation` (consumption-weighted spot price minus the monthly average spot price) with a factor, optional estimate and typical range, and an optional cap. `load_offer_catalog` validates the file and returns typed domain objects for the Phase 4 cost calculators; the adapter rejects discounted listings, company-only products, and any price component other than exactly one `Monthly` plus one `General`.
+
+## Contract cost calculators
+
+[`src/fi_energy/contracts/costs/`](../src/fi_energy/contracts/costs/) turns an offer plus a household load profile into an expected annual cost and its standard deviation. The package separates validated inputs (`CostInputs`), output models (`ContractCost`, `MonthlyContractCost`), and billing helpers. The [`costs/calculator/`](../src/fi_energy/contracts/costs/calculator/) subpackage holds the `ContractCostCalculator` interface and one implementation per pricing model — `FixedAnnualCostCalculator`, `SpotAnnualCostCalculator`, and `HybridAnnualCostCalculator` — plus `AnnualContractCostCalculator`, which dispatches on `offer.pricing_model`.
+
+The load table carries `timestamp_utc` and `hourly_kwh`; spot and hybrid calculations also take a `spot_prices` table with `spot_price_c_kwh` and an optional `spot_price_std_c_kwh`, aligned one-to-one with the load rows. The model and dataset prices are VAT-exclusive, while the shipped catalog is VAT-inclusive, so pass model prices through `add_fi_vat(spot_table)` first. It applies the Finnish electricity VAT for each hour's local Helsinki date (24%; 10% from 2022-12-01 to 2023-04-30; 25.5% from 2024-09-01) to both `spot_price_c_kwh` and `spot_price_std_c_kwh`. The calculators reject offers with `vat_included = false`.
+
+| Calculator | Pricing model | Annual cost | Standard deviation |
+| --- | --- | --- | --- |
+| `FixedAnnualCostCalculator` | `fixed` / `wind_fixed` | `Σ_m fee + rate × kWh / 100` | `0` |
+| `SpotAnnualCostCalculator` | `spot` / `wind_spot` | `Σ_m fee + Σ q_t(μ_t + margin) / 100` | `sqrt(Σ_{s,t} w_s ρ^{\|s−t\|} w_t)` with `w_t = q_t σ_t / 100` |
+| `HybridAnnualCostCalculator` | `hybrid` | `Σ_m [fee + (base + adjustment_m) × Q_m / 100]` | Propagates hourly `σ_t`; the monthly adjustment is clipped exactly when a cap is present |
+
+The hybrid adjustment is
+
+```text
+adjustment_m = clip(
+    factor × (Σ_{t in m} q_t p_t / Q_m − Σ_{t in m} p_t / H_m),
+    cap
+)
+```
+
+Calendar months are UTC months, matching the dataset and chronological split, and the monthly fee is charged once per distinct month in the load table, so a full UTC year carries 12 fees. `ContractCost` keeps the annual aggregates (`monthly_fees_eur`, `expected_energy_eur`, `std_energy_eur`) alongside the monthly rows; `expected_eur` adds the two expected components and `std_eur` is the annual uncertainty. Each `MonthlyContractCost` keeps that month's fee (`monthly_fee_eur`) and energy charge separate, with `expected_bill_eur` combining them.
+
+Hourly forecast errors are not independent: a model that misses one hour tends to miss the next ones too. The calculators model the standardised errors as AR(1) with lag-one autocorrelation `ρ` (`error_autocorrelation`, default `0`, which recovers the independent-hours formula). Estimate `ρ` from validation residuals `(y − μ) / σ` with `estimate_error_autocorrelation(residuals, timestamps)`. The spot standard deviation applies `ρ` across the whole year. The hybrid adjustment weights sum to zero within each month, so `ρ` is applied inside each month and months are combined as independent.
+
+```python
+from fi_energy.contracts import add_fi_vat, annual_contract_cost, load_offer_catalog
+
+catalog = load_offer_catalog("configs/offers.json")
+spot_table = add_fi_vat(model_price_table)
+cost = annual_contract_cost(offer, load_table, spot_table, error_autocorrelation=rho)
+print(cost.expected_eur, cost.std_eur, cost.monthly)
+```
+
+`annual_contract_cost` builds `CostInputs` and dispatches on `offer.pricing_model` through `AnnualContractCostCalculator`; the per-model calculator classes can also be used directly.
+
+The calculators are pure: they do not fit a model or choose a contract. `spot_table` is the caller's forecast or realized price path. A fair backtest uses only inputs known at contract start (see the next section), and the offer catalog is a single snapshot from its retrieval date, not the offers available when the holdout year began.
+
+## Ex-ante contract backtest
+
+[`src/fi_energy/evaluation/scenarios.py`](../src/fi_energy/evaluation/scenarios.py) replays each development year onto the holdout calendar. A holdout hour is matched to a development row by local `Europe/Helsinki` `(month, day, hour, UTC offset)`, never by realised holdout weather, wind, or load; calendar features are then recomputed from the holdout timestamp. [`src/fi_energy/evaluation/backtest.py`](../src/fi_energy/evaluation/backtest.py) drives the frozen model once per scenario, rebuilds each household load profile from that scenario's replayed weather, prices every offer under every scenario, and combines the scenario costs with the law of total variance: `E = mean(E_s)`, `Var = mean(Var_s) + mean((E_s − E)²)`.
+
+```bash
+uv run python scripts/backtest_contracts.py
+```
+
+The run uses two 12-month scenarios (`development_year_1`: 2023-12 → 2024-12, `development_year_2`: 2024-12 → 2025-12). Source gaps and the delivery-hour boundary trim the comparison to 8,357 of the 8,604 holdout hours. Offers are ranked by `E[cost] + λ · SD[cost]` and then scored against the bill each offer really produced on the holdout:
+
+| Profile | λ | Recommended | E[€/yr] | SD[€/yr] | Realized[€/yr] | Best realized | Regret[€/yr] | Spearman |
+| --- | ---: | :--- | ---: | ---: | ---: | :--- | ---: | ---: |
+| apartment 2,500 kWh | 0 | `helen-oy-porssisahko` | 217 | 15 | 268 | `helen-oy-porssisahko` | 0 | 1.000 |
+| apartment 2,500 kWh | 0.5 | `helen-oy-porssisahko` | 217 | 15 | 268 | `helen-oy-porssisahko` | 0 | 1.000 |
+| apartment 2,500 kWh | 1.0 | `helen-oy-porssisahko` | 217 | 15 | 268 | `helen-oy-porssisahko` | 0 | 1.000 |
+| apartment 2,500 kWh | 1.645 | `helen-oy-porssisahko` | 217 | 15 | 268 | `helen-oy-porssisahko` | 0 | 1.000 |
+| detached house 18,000 kWh | 0 | `helen-oy-porssisahko` | 1,326 | 189 | 1,840 | `korpelan-energia-oy-korpela-kesto-kiintea-24-kk` | 46 | 0.881 |
+| detached house 18,000 kWh | 0.5 | `helen-oy-porssisahko` | 1,326 | 189 | 1,840 | `korpelan-energia-oy-korpela-kesto-kiintea-24-kk` | 46 | 0.881 |
+| detached house 18,000 kWh | 1.0 | `helen-oy-porssisahko` | 1,326 | 189 | 1,840 | `korpelan-energia-oy-korpela-kesto-kiintea-24-kk` | 46 | 0.881 |
+| detached house 18,000 kWh | 1.645 | `helen-oy-porssisahko` | 1,326 | 189 | 1,840 | `korpelan-energia-oy-korpela-kesto-kiintea-24-kk` | 46 | 0.952 |
+
+Spot is recommended at every risk aversion for both profiles. For the apartment the recommendation is exactly right: it realizes €268/yr, the lowest bill, with zero regret and perfect rank correlation. For the house the recommendation is still the best ex-ante choice, but it realizes €1,840/yr against €1,794/yr for the 24-month fixed Korpela offer — a €46/yr (2.5%) regret. The realised spot bill is about 39% above the €1,326 forecast because the holdout price level was higher than the replayed development years; fixed offers were nonetheless priced even higher ex ante (the cheapest fixed expectation was €1,747), and at λ = 1.645 spot's 95% worst case of €1,638 remained below that. The house ranking's Spearman rises from 0.881 to 0.952 at λ = 1.645 because the risk penalty pushes the wind-spot offer below the fixed Korpela offer, matching the realized order more closely.
+
+The JSON and CSV records are `data/3y/evaluation/contract_backtest.json` and `contract_rankings.csv`; the CSV carries every offer's forecast rank, realized rank, expected, standard deviation, risk score, realized cost, and regret for each profile and λ. `fi_energy.evaluation.backtest.LIMITATIONS` records the caveats below, and the JSON embeds them alongside the protocol and checks.
+
+Key limitations, in addition to the stage-specific notes above:
+
+- The offer catalog is a single snapshot from its scrape date, not the set of offers actually available when the holdout year began; prices, margins, and campaign terms may differ from what a household could have signed.
+- Two replayed years cannot represent the full distribution of weather, wind, and load. The between-scenario spread is coarse, and the paths are historical analogues rather than a probabilistic weather forecast.
+- The price network forecasts the next hour only. A full-year path inherits its one-hour error process and the validation-estimated ρ, not a long-horizon price model.
+- Load profiles are synthetic shapes calibrated to annual kWh; a real household's hourly consumption, and therefore its spot or hybrid bill, will differ.
+- The first and last holdout hours cannot be priced from both a scenario load and a delivery-hour price, so the backtest trims to the hours every scenario and profile covers; source gaps reduce the common set further to 8,357 hours.
+
+## Phase 5 diagnostics
+
+[`REPORT.md`](../REPORT.md) is the final write-up: the Gaussian MLE derivation, the 24-feature Finnish-grid rationale, validation selection and ablation benchmarks, holdout calibration, contract cost formulas, and the ex-ante backtest with its limitations. The Phase 5 figures are produced by three scripts that share [`scripts/_plotting.py`](../scripts/_plotting.py) for the validated palette and chart styling:
+
+- [`scripts/plot_forecast_uncertainty.py`](../scripts/plot_forecast_uncertainty.py) draws `mean ± 1.96σ` for the coldest low-wind winter week and the windiest warm summer week. The weeks are selected reproducibly by `select_contrast_weeks` in [`src/fi_energy/evaluation/diagnostics.py`](../src/fi_energy/evaluation/diagnostics.py), which requires complete local-calendar weeks.
+- [`scripts/plot_calibration.py`](../scripts/plot_calibration.py) plots nominal Gaussian confidence against empirical holdout coverage using `calibration_curve`.
+- [`scripts/plot_contract_costs.py`](../scripts/plot_contract_costs.py) plots expected annual cost, the 95% worst case (`expected + 1.645σ`), and the realized bill for every offer and both household profiles.
+- [`scripts/compare_holdout_widths.py`](../scripts/compare_holdout_widths.py) reruns the 64×32 domain candidate on the holdout, at both a matched 56-epoch budget and the pipeline's 190-epoch budget, and writes `reports/holdout_width_comparison.json`. [`HOLDOUT_COMPARISON.md`](../HOLDOUT_COMPARISON.md) is the plain-language write-up.
+
+```bash
+uv run python scripts/plot_forecast_uncertainty.py
+uv run python scripts/plot_calibration.py
+uv run python scripts/plot_contract_costs.py
+uv run python scripts/compare_holdout_widths.py
+```
+
+Each run writes a PNG and SVG under `reports/figures/` and a JSON record under `reports/`. The holdout forecast is materially overconfident: nominal 90% intervals cover 68.1% of hours and nominal 95% intervals cover 74.0%. The winter week (30 Jan – 5 Feb 2026, −14.2 °C, 1,768 MW mean wind) covers 40.5% with MAE 12.68 c/kWh; the summer week (6–12 Aug 2026, +17.2 °C, 3,286 MW) covers 100% with MAE 1.65. The contract envelope shows spot's expected and 95% worst-case bills below every fixed alternative for both profiles, with the realized house bill landing between them. The uncertainty plot is an oracle diagnostic — it consumes realized holdout fundamentals — and is not the path used to rank offers.
+
+The post-hoc width check does not change the selected model. At a matched 56-epoch budget, 64×32 has a slightly lower MAE (2.46 vs 2.51 c/kWh native) but worse NLL (7.97 vs 4.93), RMSE (4.09 vs 3.95), level bias, and 95% coverage (67.4% vs 74.0%). At the pipeline's 190-epoch budget it degrades further (NLL 13.63, coverage 60.2%). The holdout has now been used for a second comparison, so [`HOLDOUT_COMPARISON.md`](../HOLDOUT_COMPARISON.md) labels the result descriptive rather than a new unbiased selection.
+
+The diagnostic logic is unit-tested in [`tests/test_evaluation_diagnostics.py`](../tests/test_evaluation_diagnostics.py); `uv run pytest -q` covers the full suite.

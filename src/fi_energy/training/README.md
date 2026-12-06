@@ -11,7 +11,7 @@ It has three responsibilities:
    evaluate the heteroscedastic network with Gaussian NLL. The feature
    ablation compares three nested feature sets with that network.
 
-The split and scaler are described in the root [`README.md`](../../../README.md).
+The split and scaler are described in the [features guide](../../../docs/features.md).
 This document explains the vocabulary, the module layout, the training
 algorithm, the metrics, and how to reproduce the results.
 
@@ -363,7 +363,7 @@ defaults. The deterministic baseline keeps `dropout=0` and
 `weight_decay=0`, so its reported numbers are unchanged.
 
 `gaussian_nll_loss(mean, variance, target)` implements the Gaussian negative
-log-likelihood from the [root README](../../../README.md):
+log-likelihood from the [modeling guide](../../../docs/modeling.md):
 
 ```text
 L = mean( 0.5 * ((y − μ)² / σ² + ln σ²) )
@@ -572,9 +572,10 @@ the save/load contract with `BaselineModel` but uses the format string
 `fi_energy.heteroscedastic_price_net`, so the two checkpoint kinds cannot be
 confused. `scripts/ablate_features.py` fits it across the basic, domain, and
 expanded feature tiers and writes `data/3y/models/feature_ablation.json`; the
-root [`README.md`](../../../README.md) carries the complete per-fold,
-aggregate, and monthly result tables. A standalone fold-level heteroscedastic
-training script with checkpoints is still to come.
+[modeling guide](../../../docs/modeling.md) carries the aggregate result
+tables, and the JSON artifact carries the per-fold and per-month detail. A
+standalone fold-level heteroscedastic training script with checkpoints is
+still to come.
 
 ---
 
