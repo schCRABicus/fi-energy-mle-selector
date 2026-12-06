@@ -6,6 +6,8 @@
 
 **Important context.** The holdout year had already been read once for the frozen 32×16 model. This comparison reuses that same year, so it is a **post-hoc benchmark**, not a second clean model-selection run. The numbers are descriptive, not a new unbiased test.
 
+**Superseded by Iteration 2.** This document compares network widths within the `domain` feature tier. A later comparison changed the feature tier instead, adding past-only spot-price features; the `price_history` 128×64 model is now the production model and is substantially better calibrated (95% coverage 93.4% vs 74.0%). See `REPORT.md` §12. The width conclusions below still hold for the domain tier, but this is a historical benchmark rather than the current model comparison.
+
 ## What was run
 
 - Same 24 domain features, same development window (2023-12 → 2025-12), same holdout year (2025-12 → 2026-12), same 8,604 holdout hours.
@@ -73,9 +75,9 @@ So the model typically misses by about **2 c/kWh**, but a minority of extreme ho
 
 ## What this means for the contract recommendation
 
-The contract result in `REPORT.md` is **unchanged**. The frozen 32×16 model still drives the forecast-vs-actual contract backtest, and spot is still the recommendation at every risk weight for both household profiles.
+**At the time of this comparison**, the contract result in `REPORT.md` was unchanged: the frozen 32×16 model still drove the forecast-vs-actual contract backtest, and spot was still the recommendation at every risk weight for both household profiles. Iteration 2 later replaced that model with `price_history` 128×64; the recommendation is the same, with the house regret moving from €46 to €51/yr.
 
-The 64×32 comparison was not fed through the contract simulator. Because 64×32 predicts a narrower standard deviation while its actual tail errors are larger, using it would make the 95% worst-case cost look smaller than the evidence supports. That is a reason not to replace the frozen model without recalibrating its variance head first.
+The 64×32 comparison was not fed through the contract simulator. Because 64×32 predicts a narrower standard deviation while its actual tail errors are larger, using it would make the 95% worst-case cost look smaller than the evidence supports. That is a reason not to replace the frozen model without recalibrating its variance head first — and it is consistent with the later decision to fix the feature set rather than widen the network.
 
 ## Caveats
 

@@ -27,6 +27,7 @@ from fi_energy.contracts.offers import load_offer_catalog
 from fi_energy.datasets.alignment import TIMESTAMP_COLUMN
 from fi_energy.evaluation.backtest import BacktestResult, run_backtest
 from fi_energy.evaluation.scenarios import build_replay_scenarios
+from fi_energy.evaluation.selection import prepare_feature_table
 from fi_energy.features.ablation import FEATURE_TIER_REGISTRY
 from fi_energy.profiles.load_profile import DEFAULT_PROFILES
 from fi_energy.training import DEFAULT_SPLIT, HeteroscedasticModel
@@ -126,6 +127,11 @@ def main() -> int:
             DEFAULT_SPLIT.development_end_utc,
         )
         source = pq.read_table(source_path)
+        # A generated tier such as price_history needs its columns built
+        # before the calendar replay can copy them onto the holdout calendar.
+        development_prepared = prepare_feature_table(
+            development, source, tier
+        )
         predicted = pq.read_table(models / "holdout_spot_prices.parquet")
         realized_prices = pq.read_table(models / "holdout_realized_prices.parquet")
         realized_loads = _realized_loads(loads_path)
@@ -139,7 +145,7 @@ def main() -> int:
     )
     try:
         scenarios = build_replay_scenarios(
-            development,
+            development_prepared,
             issue,
             replay_columns,
             development_start_utc=DEFAULT_SPLIT.development_start_utc,
@@ -197,6 +203,7 @@ def main() -> int:
             "tier": tier.key,
             "feature_count": len(tier.columns),
             "hidden_sizes": metadata["selection"]["hidden_sizes"],
+            "development_rows": development_prepared.num_rows,
             "error_autocorrelation": rho,
             "selection": metadata["selection"],
         },

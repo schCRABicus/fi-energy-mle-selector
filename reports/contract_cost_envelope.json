@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-12-05T12:12:04.408337Z",
+  "generated_at_utc": "2026-12-06T10:47:53.127523Z",
   "status": "ok",
   "source": "/Users/schcrabicus/PycharmProjects/fi-energy-mle-selector/data/3y/evaluation/contract_backtest.json",
   "figure": "/Users/schcrabicus/PycharmProjects/fi-energy-mle-selector/reports/figures/contract_cost_envelope.png",
@@ -13,66 +13,66 @@
         {
           "offer_id": "helen-oy-porssisahko",
           "pricing_model": "spot",
-          "expected_eur": 217.23737149586822,
-          "std_eur": 14.772402954812769,
-          "worst_case_95_eur": 241.53797435653522,
-          "realized_eur": 267.58479476202393
+          "expected_eur": 221.10901867423183,
+          "std_eur": 11.22836208260885,
+          "worst_case_95_eur": 239.5796743001234,
+          "realized_eur": 266.557484288247
         },
         {
           "offer_id": "nurmijarven-sahko-oy-porssisahko-tuuli",
           "pricing_model": "spot",
-          "expected_eur": 232.79336531335485,
-          "std_eur": 14.76749321202973,
-          "worst_case_95_eur": 257.08589164714374,
-          "realized_eur": 283.35940756896173
+          "expected_eur": 236.49897031293935,
+          "std_eur": 11.220195083507788,
+          "worst_case_95_eur": 254.95619122530965,
+          "realized_eur": 282.15148267748
         },
         {
           "offer_id": "korpelan-energia-oy-korpela-kesto-kiintea-24-kk",
           "pricing_model": "fixed",
-          "expected_eur": 288.94462982184064,
-          "std_eur": 0.04491852604598989,
-          "worst_case_95_eur": 289.0185207971863,
-          "realized_eur": 290.88462716066465
+          "expected_eur": 287.47119246961176,
+          "std_eur": 0.07278221639617755,
+          "worst_case_95_eur": 287.5909192155835,
+          "realized_eur": 289.28187759814784
         },
         {
           "offer_id": "oomi-oy-oomi-jousto-12-kk",
           "pricing_model": "hybrid",
-          "expected_eur": 333.27336073625247,
-          "std_eur": 0.5879587318821439,
-          "worst_case_95_eur": 334.2405528501986,
-          "realized_eur": 336.26185636050263
+          "expected_eur": 332.4744533299371,
+          "std_eur": 0.4124084804541144,
+          "worst_case_95_eur": 333.1528652802841,
+          "realized_eur": 334.48825915510645
         },
         {
           "offer_id": "keravan-energia-oy-joustosahko-luonnonvoima-12-kk",
           "pricing_model": "hybrid",
-          "expected_eur": 333.4823325395607,
-          "std_eur": 0.5883716478929072,
-          "worst_case_95_eur": 334.4502039003445,
-          "realized_eur": 336.5121885131665
+          "expected_eur": 332.6520117480709,
+          "std_eur": 0.4136084390569603,
+          "worst_case_95_eur": 333.3323976303196,
+          "realized_eur": 334.7044210125289
         },
         {
           "offer_id": "porvoon-energia-oy-wind-12-kk-kotimainen-tuulisahko",
           "pricing_model": "fixed",
-          "expected_eur": 347.3383081984967,
-          "std_eur": 0.05745923128722552,
-          "worst_case_95_eur": 347.43282863396416,
-          "realized_eur": 349.819929159835
+          "expected_eur": 345.4535050880313,
+          "std_eur": 0.09310212452709266,
+          "worst_case_95_eur": 345.60665808287837,
+          "realized_eur": 347.76971144534645
         },
         {
           "offer_id": "helen-oy-maaraaikainen-perussahko-12-kk",
           "pricing_model": "fixed",
-          "expected_eur": 359.7766174568139,
-          "std_eur": 0.05504229536802541,
-          "worst_case_95_eur": 359.8671620326943,
-          "realized_eur": 362.1538527745403
+          "expected_eur": 357.97109574702677,
+          "std_eur": 0.08918592405095183,
+          "worst_case_95_eur": 358.1178065920906,
+          "realized_eur": 360.18987437661366
         },
         {
           "offer_id": "vaasan-sahko-myynti-oy-tuulisahko-yleissahko",
           "pricing_model": "fixed",
-          "expected_eur": 371.7414764733553,
-          "std_eur": 0.05983056464194192,
-          "worst_case_95_eur": 371.8398977521913,
-          "realized_eur": 374.32551353785993
+          "expected_eur": 369.77888783769606,
+          "std_eur": 0.09694443442822376,
+          "worst_case_95_eur": 369.9383614323305,
+          "realized_eur": 372.19068366372585
         }
       ]
     },
@@ -84,66 +84,66 @@
         {
           "offer_id": "helen-oy-porssisahko",
           "pricing_model": "spot",
-          "expected_eur": 1325.9361166049227,
-          "std_eur": 189.42729634018798,
-          "worst_case_95_eur": 1637.544019084532,
-          "realized_eur": 1840.2700079219367
+          "expected_eur": 1352.9680872341783,
+          "std_eur": 162.98388410863765,
+          "worst_case_95_eur": 1621.0765765928872,
+          "realized_eur": 1832.5251150053032
         },
         {
           "offer_id": "nurmijarven-sahko-oy-porssisahko-tuuli",
           "pricing_model": "spot",
-          "expected_eur": 1505.8071399200917,
-          "std_eur": 189.42490178957672,
-          "worst_case_95_eur": 1817.4111033639454,
-          "realized_eur": 2025.460126713183
+          "expected_eur": 1531.7292405705737,
+          "std_eur": 162.8610361384156,
+          "worst_case_95_eur": 1799.6356450182673,
+          "realized_eur": 2016.2977184981235
         },
         {
           "offer_id": "korpelan-energia-oy-korpela-kesto-kiintea-24-kk",
           "pricing_model": "fixed",
-          "expected_eur": 1747.0554771661386,
-          "std_eur": 0.021580455981279556,
-          "worst_case_95_eur": 1747.090977016228,
-          "realized_eur": 1794.2564595439433
+          "expected_eur": 1737.2066309581026,
+          "std_eur": 1.0919390683397978,
+          "worst_case_95_eur": 1739.0028707255215,
+          "realized_eur": 1781.6776075714229
         },
         {
           "offer_id": "oomi-oy-oomi-jousto-12-kk",
           "pricing_model": "hybrid",
-          "expected_eur": 1995.4423541753945,
-          "std_eur": 22.924416126728996,
-          "worst_case_95_eur": 2033.1530187038636,
-          "realized_eur": 2021.725730020825
+          "expected_eur": 1984.7814224031013,
+          "std_eur": 18.606116310932194,
+          "worst_case_95_eur": 2015.3884837345847,
+          "realized_eur": 2008.242796714546
         },
         {
           "offer_id": "keravan-energia-oy-joustosahko-luonnonvoima-12-kk",
           "pricing_model": "hybrid",
-          "expected_eur": 2026.737953180967,
-          "std_eur": 22.923977320401796,
-          "worst_case_95_eur": 2064.447895873028,
-          "realized_eur": 2054.0276443867365
+          "expected_eur": 2015.867046007284,
+          "std_eur": 18.583010518969708,
+          "worst_case_95_eur": 2046.436098310989,
+          "realized_eur": 2040.2765325104851
         },
         {
           "offer_id": "helen-oy-maaraaikainen-perussahko-12-kk",
           "pricing_model": "fixed",
-          "expected_eur": 2146.517523796477,
-          "std_eur": 0.026444274486721042,
-          "worst_case_95_eur": 2146.5610246280075,
-          "realized_eur": 2204.3566971264363
+          "expected_eur": 2134.4489376308934,
+          "std_eur": 1.3380410715594735,
+          "worst_case_95_eur": 2136.650015193609,
+          "realized_eur": 2188.9428145570637
         },
         {
           "offer_id": "porvoon-energia-oy-wind-12-kk-kotimainen-tuulisahko",
           "pricing_model": "fixed",
-          "expected_eur": 2212.53594033435,
-          "std_eur": 0.027605456381934346,
-          "worst_case_95_eur": 2212.5813513100984,
-          "realized_eur": 2272.914861954689
+          "expected_eur": 2199.937416250974,
+          "std_eur": 1.3967951534091299,
+          "worst_case_95_eur": 2202.235144278332,
+          "realized_eur": 2256.8241477563383
         },
         {
           "offer_id": "vaasan-sahko-myynti-oy-tuulisahko-yleissahko",
           "pricing_model": "fixed",
-          "expected_eur": 2313.9155188243385,
-          "std_eur": 0.02874472918506399,
-          "worst_case_95_eur": 2313.962803903848,
-          "realized_eur": 2376.7862689559934
+          "expected_eur": 2300.7970556518076,
+          "std_eur": 1.4544406676770905,
+          "worst_case_95_eur": 2303.1896105501364,
+          "realized_eur": 2360.0314935367583
         }
       ]
     }

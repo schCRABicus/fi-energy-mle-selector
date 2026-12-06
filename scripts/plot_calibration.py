@@ -117,8 +117,20 @@ def main() -> int:
             "linewidth": 0.9,
         },
     )
+    below = all(
+        point.empirical <= point.nominal for point in points
+    )
+    above = all(
+        point.empirical >= point.nominal for point in points
+    )
+    if below:
+        title = "Holdout intervals are overconfident"
+    elif above:
+        title = "Holdout intervals are conservative"
+    else:
+        title = "Holdout calibration is close to nominal"
     ax.set_title(
-        "Holdout intervals are overconfident",
+        title,
         loc="left",
         fontsize=12,
         fontweight="bold",
@@ -159,8 +171,8 @@ def main() -> int:
     output = save_figure(fig, output_path)
 
     checks = {
-        "every_level_below_diagonal": all(
-            point.empirical <= point.nominal for point in points
+        "coverage_is_in_unit_interval": all(
+            0.0 <= point.empirical <= 1.0 for point in points
         ),
         "coverage_is_monotone": empirical == sorted(empirical),
         "metrics_are_finite": all(

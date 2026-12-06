@@ -4,7 +4,9 @@
 
 **Data window:** 2023-11-29 → 2026-11-28. **Development:** 2023-12-01 → 2025-12-01. **Holdout:** 2025-12-01 → 2026-12-01.
 
-**Frozen model:** heteroscedastic MLP, 24 domain features, 32×16 hidden units, target standardised, Gaussian NLL, 56-epoch final budget. **Holdout:** 8,604 hours, NLL 4.93, RMSE 3.95 c/kWh, MAE 2.51 c/kWh. **Backtest:** spot (`helen-oy-porssisahko`) is the recommendation made before the year starts at every risk-aversion weight for both household profiles.
+**Phase 4 frozen model:** heteroscedastic MLP, 24 domain features, 32×16 hidden units, target standardised, Gaussian NLL, 56-epoch final budget. **Holdout:** 8,604 hours, NLL 4.93, RMSE 3.95 c/kWh, MAE 2.51 c/kWh. **Backtest:** spot (`helen-oy-porssisahko`) is the recommendation made before the year starts at every risk-aversion weight for both household profiles.
+
+**Iteration 2 production model:** heteroscedastic MLP, 34 features (24 domain + 10 past-only spot-price features), 128×64 hidden units, ρ = 0.2627. **Holdout:** 8,604 hours, NLL 0.393, RMSE 1.425 c/kWh, MAE 0.828 c/kWh, 95% coverage 93.4%. **Backtest:** spot still recommended at every λ for both profiles; 8,304 common hours. Sections 1–10 below report the Phase 4 `domain` baseline; the promotion and its holdout confirmation are in §12.
 
 ---
 
@@ -14,11 +16,13 @@ The project asks a practical household question: given a year of uncertain spot 
 
 1. **A probabilistic price model.** A PyTorch MLP predicts the mean and variance of the next-hour Nord Pool FI spot price from grid fundamentals, weather, and calendar features. It is trained by Gaussian maximum likelihood, so the variance is learned jointly with the mean rather than fixed or calibrated after the fact.
 2. **A chronological validation protocol.** Twelve expanding-window monthly folds choose the feature tier, network width, and epoch budget on development data only. The 12-month holdout is read once, after the configuration is frozen.
-3. **A contract simulator driven by forecasts, not hindsight.** Each development year is replayed onto the holdout calendar; the frozen model prices every scenario; every offer is costed under every scenario; scenario costs are combined by the law of total variance; and offers are ranked by `E[cost] + λ·SD[cost]` for λ ∈ {0, 0.5, 1.0, 1.645}.
+3. **A contract simulator driven by forecasts, not hindsight.** Each development year is replayed onto the holdout calendar; the production model, frozen at training time, prices every scenario; every offer is costed under every scenario; scenario costs are combined by the law of total variance; and offers are ranked by `E[cost] + λ·SD[cost]` for λ ∈ {0, 0.5, 1.0, 1.645}.
 
 The result is a defensible ranking, not a guarantee. The selected model underpredicted the holdout year's price level, and its holdout intervals are too narrow: nominal 95% intervals covered 74% of hours. The recommendation made before the year started was nevertheless correct for the apartment (zero regret, Spearman 1.000) and nearly correct for the detached house (€46/yr regret against a fixed 24-month offer, Spearman 0.881–0.952). The main reason is that every fixed alternative had a higher forecast bill, not that the spot forecast was accurate.
 
-A post-hoc holdout rerun of the wider 64×32 candidate did not improve the probabilistic result. At a matched 56-epoch budget it lowered MAE slightly (2.46 vs 2.51 c/kWh) but raised NLL from 4.93 to 7.97 and reduced 95% interval coverage from 74.0% to 67.4%. At the 190-epoch budget the existing final-training rule would have chosen for it, NLL rose to 13.63 and coverage fell to 60.2%. The 32×16 configuration therefore stands. See §7.1 and [`HOLDOUT_COMPARISON.md`](HOLDOUT_COMPARISON.md).
+A post-hoc holdout rerun of the wider 64×32 candidate did not improve the probabilistic result. At a matched 56-epoch budget it lowered MAE slightly (2.46 vs 2.51 c/kWh) but raised NLL from 4.93 to 7.97 and reduced 95% interval coverage from 74.0% to 67.4%. At the 190-epoch budget the existing final-training rule would have chosen for it, NLL rose to 13.63 and coverage fell to 60.2%. The 32×16 configuration therefore stands within the `domain` tier. See §7.1 and [`HOLDOUT_COMPARISON.md`](HOLDOUT_COMPARISON.md).
+
+**Iteration 2 then changed the answer.** The overconfidence traced back to the feature set, not the network width: the model had no current-price input, so it could not widen its variance when the holdout price level moved. Adding ten past-only spot-price features and reselecting on validation folds chose a 34-feature, 128×64 model (validation NLL 0.206 vs 1.079). On the same holdout it cuts NLL from 4.93 to 0.39, RMSE from 3.95 to 1.43 c/kWh, and MAE from 2.51 to 0.83, and lifts 95% coverage from 74.0% to 93.4%. The contract recommendation is unchanged — spot at every risk weight for both profiles — and the house regret is €51/yr. These are post-hoc confirmations, not a fresh unbiased exam; §12 documents them.
 
 ---
 
@@ -193,7 +197,7 @@ uv run python scripts/select_model.py
 
 The frozen configuration is **`domain`, 32×16**. The NLL margin over `expanded` 32×16 is only 0.005, well inside the 0.37 fold-to-fold standard deviation; `domain` 64×32 has a slightly lower RMSE (2.869) but a worse NLL (1.099). This is a decision made under uncertainty, not a decisive separation.
 
-The selected candidate is also unstable across folds: its best epoch ranges from 2 to 138. Folds 8 and 9 stop at epoch 2, and fold 9 contributes the worst NLL (2.124) and RMSE (5.688). The current work does not average seeds or ensembles across folds; that is the most obvious route to a more stable selection.
+The selected candidate is also unstable across folds: its best epoch ranges from 2 to 138. Folds 8 and 9 stop at epoch 2, and fold 9 contributes the worst NLL (2.124) and RMSE (5.688). The current work does not average seeds or ensembles across folds; that is the most obvious route to a more stable selection. The selection below is the Phase 4 baseline; Iteration 2 reran the same protocol with a price-history tier and selected `price_history` 128×64 (§12).
 
 ### 5.3 Error autocorrelation
 
@@ -222,6 +226,8 @@ The validation NLLs are also within one fold-to-fold standard deviation of each 
 ---
 
 ## 7. Final model and holdout diagnostics
+
+**This section reports the Phase 4 `domain` 32×16 baseline.** The promoted `price_history` 128×64 model's final fit, calibration, and week diagnostics are in §12; its Phase 5 figures overwrite the current files under `reports/figures/`, while the baseline versions are archived as `reports/domain_32x16_*.json` and `reports/figures/domain_32x16_*.png`.
 
 ### 7.1 Final fit
 
@@ -258,7 +264,7 @@ The wider network improves the typical hour — MAE 2.46 vs 2.51 c/kWh, and VAT-
 
 ### 7.2 Calibration
 
-![Holdout calibration](reports/figures/calibration_holdout.png)
+![Holdout calibration, Phase 4 domain model](reports/figures/domain_32x16_calibration_holdout.png)
 
 The calibration curve plots nominal Gaussian confidence against empirical coverage on the 8,604 holdout hours. A calibrated forecast lies on the diagonal; this model lies below it at every level.
 
@@ -275,7 +281,7 @@ Coverage is invariant to the VAT factor, so the curve is identical whether price
 
 ### 7.3 Uncertainty in two contrasting weeks
 
-![Forecast uncertainty in winter and summer weeks](reports/figures/forecast_uncertainty_weeks.png)
+![Forecast uncertainty in winter and summer weeks, Phase 4 domain model](reports/figures/domain_32x16_forecast_uncertainty_weeks.png)
 
 The two panels use the coldest low-wind winter week and the windiest warm summer week in the holdout, selected from complete local-calendar weeks:
 
@@ -320,6 +326,8 @@ S_\lambda = E[C] + \lambda\,\operatorname{SD}(C).
 
 ## 9. Forecast vs. actual contract backtest
 
+**This section reports the Phase 4 `domain` 32×16 baseline** (8,357 common hours). The promoted model's matching backtest, on 8,304 hours, is in §12.2. The recommendation is the same either way — spot at every λ for both profiles.
+
 ### 9.1 No-look-ahead protocol
 
 At contract start the household does not know the coming year's weather, wind, load, or prices. The backtest therefore never feeds realised holdout fundamentals to the price model. Instead:
@@ -346,7 +354,7 @@ Two 12-month scenarios are used: `development_year_1` (2023-12 → 2024-12) and 
 
 ### 9.2 Results
 
-![Expected and 95% worst-case annual cost](reports/figures/contract_cost_envelope.png)
+![Expected and 95% worst-case annual cost, Phase 4 domain model](reports/figures/domain_32x16_contract_cost_envelope.png)
 
 | Profile | λ | Recommended | E[€/yr] | SD[€/yr] | 95% worst[€/yr] | Realized[€/yr] | Best realized | Regret[€/yr] | Spearman |
 | --- | ---: | :--- | ---: | ---: | ---: | ---: | :--- | ---: | ---: |
@@ -377,11 +385,11 @@ It shows that the cost model, scenario replay, and ranking logic are internally 
 2. **Two replayed years are not a distribution.** The between-scenario spread is coarse, and the scenario paths are historical analogues rather than a probabilistic weather forecast. More development years or a weather generator would improve the risk estimate.
 3. **The price model forecasts one hour ahead.** A full-year path is assembled by driving it with replayed fundamentals, so it inherits the one-hour error process and the validation-estimated ρ rather than a long-horizon price model. The high holdout NLL and narrow intervals show this limitation directly.
 4. **Load profiles are synthetic.** They are calibrated to annual kWh and use simple household shapes; a real household's hourly consumption, and therefore its spot or hybrid bill, will differ.
-5. **The common-hour intersection trims the sample.** The first and last holdout hours cannot be priced from both a scenario load and a delivery-hour price; source gaps reduce the common set from 8,604 to 8,357 hours.
+5. **The common-hour intersection trims the sample.** The first and last holdout hours cannot be priced from both a scenario load and a delivery-hour price; source gaps reduce the common set from 8,604 to 8,357 hours for the Phase 4 model and 8,304 for the promoted price-history model.
 6. **The predicted holdout price table is an oracle.** It consumes realised holdout fundamentals one hour ahead and is not used for ranking. It is a diagnostic only.
-7. **The variance head is overconfident out of sample.** Nominal 95% intervals cover 74%; the winter week covers 40.5%. Any decision that relies on the model's tail probabilities should treat them as too narrow.
+7. **The Phase 4 variance head is overconfident out of sample.** Nominal 95% intervals cover 74%; the winter week covers 40.5%. The promoted price-history model largely fixes this (93.4% and 87.5%), but its Gaussian tails still understate the most extreme winter hours.
 8. **Model selection is unstable.** The selected candidate's best epoch ranges from 2 to 138 across folds, and the NLL margin over the runner-up is smaller than the fold-to-fold standard deviation. Seed averaging or ensembling is the next step, not a finished result.
-9. **The 64×32 holdout comparison is post-hoc.** The holdout year had already been read for the frozen 32×16 model. Reusing it for another width makes this a descriptive benchmark, not a second unbiased selection. The matched 56-epoch row is the fair width comparison; the 190-epoch row is what the existing final-training policy would have run, not a tuned alternative.
+9. **The holdout comparisons are post-hoc.** The holdout year had already been read for the frozen 32×16 model, so the width comparison and the price-history confirmation are descriptive benchmarks, not new unbiased selections.
 
 ---
 
@@ -399,7 +407,16 @@ uv run python scripts/select_model.py
 uv run python scripts/train_final_model.py
 uv run python scripts/backtest_contracts.py
 
-# Post-hoc width comparison on the holdout
+# Iteration 2: price-history evaluation, selection, and promotion
+uv run python scripts/evaluate_price_history.py
+uv run python scripts/evaluate_uncertainty.py
+uv run python scripts/select_model.py --tiers price_history \
+  --widths "32,16;64,32;128,64" \
+  --output data/3y/models/model_selection_price_history.json
+uv run python scripts/train_final_model.py
+uv run python scripts/backtest_contracts.py
+
+# Post-hoc width comparison on the holdout (Phase 4 domain model)
 uv run python scripts/compare_holdout_widths.py
 
 # Phase 5 figures
@@ -412,10 +429,12 @@ Key artifacts:
 
 | Artifact | Path |
 | --- | --- |
-| Selected configuration and fold scores | `data/3y/models/model_selection.json` |
+| Selected configuration and fold scores | `data/3y/models/model_selection.json` (promoted `price_history` 128×64); `model_selection_price_history.json` records the tier-specific run |
 | Final checkpoint and metadata | `data/3y/models/heteroscedastic_final.pt`, `final_model.json` |
 | Predicted and realised holdout prices | `data/3y/models/holdout_spot_prices.parquet`, `holdout_realized_prices.parquet` |
 | Contract backtest | `data/3y/evaluation/contract_backtest.json`, `contract_rankings.csv` |
+| Archived Phase 4 domain model | `data/3y/models/domain_32x16/`, `data/3y/evaluation/domain_32x16_contract_backtest.json`, `domain_32x16_contract_rankings.csv` |
+| Price-history and recalibration records | `data/3y/models/price_history_evaluation.json`, `uncertainty_recalibration.json` |
 | Width comparison | `reports/holdout_width_comparison.json`, `data/3y/models/width_comparison/` |
 | Plain-language comparison | `HOLDOUT_COMPARISON.md` |
 | Figures | `reports/figures/*.png`, `reports/figures/*.svg` |
@@ -423,8 +442,53 @@ Key artifacts:
 
 ---
 
-## 12. Conclusion
+## 12. Iteration 2: price-history promotion and holdout confirmation
+
+The Phase 4 model's holdout failure — 95% coverage of 74% and a 1.0 c/kWh level bias — was a regime shift, not a variance-scale error: on the twelve development folds the same model's raw 95% coverage was 94.3%, and online variance scaling moved it by only a few points. The model had no input that could tell it the price level had moved. Iteration 2 added ten past-only spot-price features — current hour, 1h/2h/24h/168h lags, the 1h change, and 24h/168h trailing means and standard deviations — and reran selection on the development folds only.
+
+### 12.1 Selection and final fit
+
+On the same 17,346 complete-case development rows across the twelve folds, the `price_history` tier improved every width and the widest network won:
+
+| Width | Validation NLL | Validation RMSE | Validation MAE |
+| --- | ---: | ---: | ---: |
+| 32×16 | 0.3157 | 1.6234 | 0.9034 |
+| 64×32 | 0.2453 | 1.5699 | 0.8568 |
+| **128×64** | **0.2064** | **1.5395** | **0.8410** |
+
+The promoted configuration is `price_history` 128×64, trained on the full development window in 21 epochs with ρ = 0.2627. On the shared 17,105-row comparison the `domain` tier's validation NLL was 1.0794, so the promotion is a wide margin rather than a tie. The final fit and metadata are `data/3y/models/heteroscedastic_final.pt` and `final_model.json`; the earlier artifacts remain under `data/3y/models/domain_32x16/`.
+
+### 12.2 Holdout confirmation
+
+The holdout was read once for the promoted model, after selection. Because the holdout had already been used for the Phase 4 diagnostics and the width comparison, this is a post-hoc confirmation rather than an untouched final exam.
+
+| Metric | `domain` 32×16 | `price_history` 128×64 |
+| --- | ---: | ---: |
+| Holdout rows | 8,604 | 8,604 |
+| NLL (VAT-exclusive native) | 4.929 | **0.393** |
+| RMSE (c/kWh) | 3.953 | **1.425** |
+| MAE (c/kWh) | 2.508 | **0.828** |
+| 50% coverage | 33.3% | **53.0%** |
+| 80% coverage | 57.8% | **81.4%** |
+| 90% coverage | 68.1% | **89.5%** |
+| 95% coverage | 74.0% | **93.4%** |
+
+The calibration failure disappears: the curve is close to the diagonal at every level, slightly conservative at 50% and 80% and slightly narrow at 90% and 95%. The level bias falls from +1.00 to +0.31 c/kWh (mean prediction 5.47 vs mean target 5.77), and the current-price feature lets both the mean and the variance move with the price level, which is exactly the mechanism the Phase 4 five-percent miss lacked.
+
+![Holdout calibration, promoted price-history model](reports/figures/calibration_holdout.png)
+
+The two contrasting weeks improve correspondingly: the freezing low-wind winter week now has MAE 3.86 c/kWh and 87.5% within the 95% band (was 12.68 and 40.5%), and the windy summer week has MAE 0.33 and 100% coverage (was 1.65 and 100%).
+
+The contract backtest is rerun end-to-end with the promoted model. Price-history completeness drops 53 development hours, so the common comparison set is 8,304 rather than 8,357 hours. Spot remains the recommendation at every λ for both profiles; the apartment realizes €267 against a €221 expected bill, with zero regret and perfect rank correlation, while the house realizes €1,833 against €1,353 expected and €1,782 for the best fixed offer — a €51/yr (2.9%) regret, with Spearman 0.881 at λ ≤ 1 and 0.952 at λ = 1.645. The realized bills still exceed the 95% worst cases (€239 and €1,621) because the holdout price level exceeded both replayed development years, but the decision itself is unchanged and the point forecasts are far closer to reality than the Phase 4 model's.
+
+![Expected and 95% worst-case annual cost, promoted price-history model](reports/figures/contract_cost_envelope.png)
+
+### 12.3 What this changes and what it does not
+
+It changes the production model: `data/3y/models/model_selection.json` now points to `price_history` 128×64, and the figures and backtest records in the repository are regenerated from it. It does not turn the holdout into an unbiased estimate — the year has been read repeatedly — and it does not remove the remaining limitations: one-hour-ahead forecasts, two replayed weather years, a single offer snapshot, and synthetic loads all still bound the result. A heavy-tailed or regime-conditioned likelihood remains the next modelling step for intervals that hold up under a price spike, since Gaussian tails still understate the extreme winter hours even at 93.4% aggregate coverage.
+
+## 13. Conclusion
 
 The project delivers a complete, reproducible pipeline from raw Finnish grid data to a household contract recommendation. The probabilistic model is trained by Gaussian maximum likelihood, selected on twelve chronological validation folds, frozen before the holdout is read, and used before the year starts through replayed development-year scenarios. The contract simulator applies Finnish VAT, AR(1) hourly error correlation, fixed/spot/hybrid billing rules, and a risk-aversion ranking.
 
-The empirical result is nuanced. Spot is the recommendation at every risk weight for both profiles, and the apartment result is optimal. The detached-house result is a €46/yr regret against a fixed offer, driven by a holdout price level the model did not anticipate. The model's intervals are overconfident, and the selection is unstable across folds. A post-hoc holdout rerun of the wider 64×32 candidate did not improve likelihood or interval coverage, so the frozen 32×16 configuration stands. Those are the honest boundaries of the current result: the decision framework is sound, but the price model's calibration and stability are the work that remains before the recommendation should be treated as more than a well-documented benchmark.
+The Phase 4 result was nuanced: spot was the recommendation at every risk weight for both profiles, and the apartment result was optimal, but the detached-house result was a €46/yr regret and the model's intervals were badly overconfident (95% coverage 74%). Iteration 2 diagnosed that overconfidence as a missing price-level signal and fixed it: adding past-only spot-price features and reselecting chose a 34-feature 128×64 model whose holdout NLL falls from 4.93 to 0.39 and whose 95% coverage rises from 74.0% to 93.4%, while keeping the same contract recommendation (house regret €51/yr). The decision framework is sound and now rests on a measurably better-calibrated price model. What remains is tail behaviour under price spikes, multi-seed selection stability, and a richer scenario distribution.
