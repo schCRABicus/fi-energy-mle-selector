@@ -6,8 +6,8 @@ The tier, hidden width, and configuration are read from
 network is fitted on the full development window with the epoch budget of the
 last walk-forward fold, then the holdout is read exactly once: its features
 produce one predicted price path, and its targets produce the realised path
-used later for scoring. The predicted path is a one-hour-ahead oracle, not an
-ex-ante forecast, because it consumes realised holdout fundamentals; the
+used later for scoring. The predicted path is a one-hour-ahead oracle, not a
+forecast, because it consumes realised holdout fundamentals; the
 backtest therefore ranks offers on scenario replays instead.
 """
 
@@ -178,8 +178,8 @@ def main() -> int:
             "realized_summary": price_table_summary(realized),
             "note": (
                 "The predicted table consumes realised holdout fundamentals "
-                "one hour ahead; it is an oracle path, not an ex-ante "
-                "forecast. Offer rankings use scenario replays instead."
+                "one hour ahead; it is an oracle path, not a forecast. "
+                "Offer rankings use scenario replays instead."
             ),
         },
     }

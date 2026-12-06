@@ -1,5 +1,5 @@
 """
-Ex-ante scenario inputs by replaying development years on the holdout calendar.
+Forecast scenario inputs by replaying development years on the holdout calendar.
 
 A contract signed at the start of the holdout year cannot know that year's
 weather, wind, load, or prices. The model may only see inputs that a household

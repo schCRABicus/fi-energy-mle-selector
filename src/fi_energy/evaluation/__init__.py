@@ -1,4 +1,4 @@
-"""Phase 4 evaluation: ex-ante scenarios, model selection, and offer ranking."""
+"""Phase 4 evaluation: forecast scenarios, model selection, and offer ranking."""
 
 from fi_energy.evaluation.backtest import (
     LIMITATIONS,

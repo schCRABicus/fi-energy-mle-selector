@@ -2,7 +2,7 @@
 
 A probabilistic deep learning framework that forecasts hourly Finnish electricity spot-price distributions and recommends retail electricity contracts (Fixed, 100% Wind Fixed, Spot, 100% Wind Spot, and Hybrid/*Kulutusvaikutus*) under user-defined risk preferences.
 
-A heteroscedastic MLP predicts both the conditional mean $\mu_\theta(x_t)$ and variance $\sigma_\theta^2(x_t)$ of the Nord Pool FI spot price and is trained by Gaussian negative log-likelihood. The configuration is selected on twelve chronological walk-forward validation folds, frozen, and only then evaluated once on the following 12-month holdout. Contract recommendations are made ex ante by replaying development-year weather and load scenarios; realised holdout weather is never an input.
+A heteroscedastic MLP predicts both the conditional mean $\mu_\theta(x_t)$ and variance $\sigma_\theta^2(x_t)$ of the Nord Pool FI spot price and is trained by Gaussian negative log-likelihood. The configuration is selected on twelve chronological walk-forward validation folds, frozen, and only then evaluated once on the following 12-month holdout. Contract recommendations are made before the year starts by replaying development-year weather and load scenarios; realised holdout weather is never an input.
 
 ## Headline results
 
@@ -12,10 +12,12 @@ A heteroscedastic MLP predicts both the conditional mean $\mu_\theta(x_t)$ and v
 | Validation (12 folds) | mean Gaussian NLL 1.079; RMSE 2.962 c/kWh |
 | Holdout (8,604 hours) | NLL 4.929; RMSE 3.953 c/kWh; MAE 2.508 c/kWh |
 | Holdout calibration | nominal 90% intervals cover 68.1%; nominal 95% cover 74.0% |
-| Apartment, 2,500 kWh/yr | spot recommended; €268 realised; zero regret; Spearman 1.000 |
-| Detached house, 18,000 kWh/yr | spot recommended; €1,840 realised; €46/yr regret; Spearman 0.881–0.952 |
+| Apartment, 2,500 kWh/yr | spot recommended; expected €217/yr; realised €268/yr; regret €0; Spearman ρ 1.000 |
+| Detached house, 18,000 kWh/yr | spot recommended; expected €1,326/yr; realised €1,840/yr; regret €46/yr; Spearman ρ 0.881–0.952 |
 
-The model underpredicts the holdout price level and is overconfident out of sample. Spot is still the recommendation because every fixed offer was priced higher ex ante. See [REPORT.md](REPORT.md) for the full evaluation and [HOLDOUT_COMPARISON.md](HOLDOUT_COMPARISON.md) for a post-hoc 32×16 vs 64×32 holdout check.
+*Expected* is the forecast annual bill from the two replayed development-year scenarios; *realised* is the actual bill the same offer produces on the holdout price path. *Regret* is the realised bill minus the cheapest realised offer, so zero regret means the recommendation turned out to be the cheapest option. *Spearman ρ* is the rank correlation between the forecast and realised orderings of the eight offers (1.0 = identical order). See the [evaluation guide](docs/evaluation.md#forecast-vs-actual-contract-backtest) for the full table and definitions.
+
+The model underpredicts the holdout price level and is overconfident out of sample. Spot is still the recommendation because every fixed offer had a higher forecast bill. See [REPORT.md](REPORT.md) for the full evaluation and [HOLDOUT_COMPARISON.md](HOLDOUT_COMPARISON.md) for a post-hoc 32×16 vs 64×32 holdout check.
 
 ## Model in one equation
 
@@ -85,7 +87,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for test commands and development setup.
 | [docs/data-sources.md](docs/data-sources.md) | Fetchers, snapshots, full pull, incremental refresh |
 | [docs/features.md](docs/features.md) | Feature catalog, dataset, chronological split, load profiles |
 | [docs/modeling.md](docs/modeling.md) | Networks, ablation, model selection, final fit |
-| [docs/evaluation.md](docs/evaluation.md) | Offers, VAT, cost calculators, ex-ante backtest, diagnostics |
+| [docs/evaluation.md](docs/evaluation.md) | Offers, VAT, cost calculators, forecast-vs-actual backtest, diagnostics |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Local setup, tests, adding a data source |
 | [TODO.md](TODO.md) | Phase-by-phase implementation record |
 
@@ -111,7 +113,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for test commands and development setup.
 - **Forecast calibration is poor.** Nominal 95% intervals cover 74% of holdout hours; the variance head is too narrow, especially in high-price months.
 - **One holdout year.** The selection margin over the runner-up is smaller than the fold-to-fold standard deviation, and the best epoch is unstable across folds.
 - **No seed averaging.** Ensembling or averaging across seeds is the most obvious stability improvement and is not implemented.
-- **The ex-ante backtest uses two replayed development years**, not a probabilistic weather forecast; the between-scenario spread is coarse.
+- **The contract backtest uses two replayed development years**, not a probabilistic weather forecast; the between-scenario spread is coarse.
 - **The offer catalog is a single snapshot**, and load profiles are synthetic shapes calibrated to annual kWh.
 - **The 64×32 holdout comparison is post-hoc** — the holdout had already been read for the selected model.
 

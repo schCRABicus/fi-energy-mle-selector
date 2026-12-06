@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rank retail offers ex ante across risk-aversion weights.
+"""Rank retail offers before the year starts across risk-aversion weights.
 
 The final model is driven only by replayed development-year inputs on the
 holdout calendar, never by realised holdout weather, wind, or load. Each

@@ -10,7 +10,7 @@ guides below go deeper by pipeline phase.
 | [Data sources and Phase 1](data-sources.md) | Fingrid, FMI, and Energy-Charts fetchers; bundled snapshots; the full pull; incremental refresh |
 | [Features, dataset, splits, and load profiles](features.md) | The 24-feature catalog, complete-case dataset, chronological walk-forward split, and household load profiles |
 | [Modeling](modeling.md) | Baseline and heteroscedastic networks, the three-tier ablation, validation-only selection, and the final fit |
-| [Evaluation](evaluation.md) | Retail offer catalog, VAT, annual cost calculators, ex-ante contract backtest, and Phase 5 diagnostics |
+| [Evaluation](evaluation.md) | Retail offer catalog, VAT, annual cost calculators, forecast-vs-actual contract backtest, and Phase 5 diagnostics |
 
 ## Results and project records
 
@@ -39,7 +39,7 @@ guides below go deeper by pipeline phase.
 │       ├── training/         # Phase 3 splits, scaling, baseline and heteroscedastic networks
 │       ├── profiles/         # Standard Finnish household hourly load profiles
 │       ├── contracts/        # Offer domain model, sahkonhinta.fi adapter, annual cost calculators
-│       └── evaluation/       # Validation-only selection, scenario replay, ex-ante backtest, risk-aware ranking
+│       └── evaluation/       # Validation-only selection, scenario replay, forecast-vs-actual backtest, risk-aware ranking
 ├── tests/            # Offline unit tests and live API integration tests
 ├── scripts/          # Reproducible pipelines (data, features, training, model selection, final fit, backtest); shared CLI helpers in `_cli.py`
 ├── configs/          # Retail offer catalog

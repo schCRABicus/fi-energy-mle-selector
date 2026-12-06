@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Plot expected and 95% worst-case annual cost for every offer.
 
-Each row is one retail offer. The blue dot is the ex-ante expected annual bill
+Each row is one retail offer. The blue dot is the forecast annual bill
 combined across the replayed development-year scenarios; the blue line runs to
 ``expected + 1.645 * std`` (the 95% worst case). The orange diamond is the bill
 the same offer really produced on the holdout. The two panels use separate

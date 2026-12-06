@@ -73,7 +73,7 @@ So the model typically misses by about **2 c/kWh**, but a minority of extreme ho
 
 ## What this means for the contract recommendation
 
-The contract result in `REPORT.md` is **unchanged**. The frozen 32×16 model still drives the ex-ante backtest, and spot is still the recommendation at every risk weight for both household profiles.
+The contract result in `REPORT.md` is **unchanged**. The frozen 32×16 model still drives the forecast-vs-actual contract backtest, and spot is still the recommendation at every risk weight for both household profiles.
 
 The 64×32 comparison was not fed through the contract simulator. Because 64×32 predicts a narrower standard deviation while its actual tail errors are larger, using it would make the 95% worst-case cost look smaller than the evidence supports. That is a reason not to replace the frozen model without recalibrating its variance head first.
 

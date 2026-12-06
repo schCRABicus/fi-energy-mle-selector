@@ -1,5 +1,5 @@
 """
-Ex-ante contract backtest on replayed development-year scenarios.
+Forecast-vs-actual contract backtest on replayed development-year scenarios.
 
 At contract start the household does not know the coming year's weather, wind,
 load, or prices. Each development year is therefore replayed onto the holdout

@@ -4,8 +4,8 @@
 The selected weeks are the coldest low-wind winter week and the windiest warm
 summer week in the holdout. The band is ``mean ± 1.96 σ`` from the final
 heteroscedastic model. This is an oracle diagnostic: the next-hour model is
-driven by realised holdout fundamentals, so the path is not an ex-ante
-forecast and is not the path used to rank contracts.
+driven by realised holdout fundamentals, so the path is not a forecast and is
+not the path used to rank contracts.
 """
 
 from __future__ import annotations

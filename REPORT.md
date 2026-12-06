@@ -4,7 +4,7 @@
 
 **Data window:** 2023-11-29 → 2026-11-28. **Development:** 2023-12-01 → 2025-12-01. **Holdout:** 2025-12-01 → 2026-12-01.
 
-**Frozen model:** heteroscedastic MLP, 24 domain features, 32×16 hidden units, target standardised, Gaussian NLL, 56-epoch final budget. **Holdout:** 8,604 hours, NLL 4.93, RMSE 3.95 c/kWh, MAE 2.51 c/kWh. **Backtest:** spot (`helen-oy-porssisahko`) is the ex-ante recommendation at every risk-aversion weight for both household profiles.
+**Frozen model:** heteroscedastic MLP, 24 domain features, 32×16 hidden units, target standardised, Gaussian NLL, 56-epoch final budget. **Holdout:** 8,604 hours, NLL 4.93, RMSE 3.95 c/kWh, MAE 2.51 c/kWh. **Backtest:** spot (`helen-oy-porssisahko`) is the recommendation made before the year starts at every risk-aversion weight for both household profiles.
 
 ---
 
@@ -14,9 +14,9 @@ The project asks a practical household question: given a year of uncertain spot 
 
 1. **A probabilistic price model.** A PyTorch MLP predicts the mean and variance of the next-hour Nord Pool FI spot price from grid fundamentals, weather, and calendar features. It is trained by Gaussian maximum likelihood, so the variance is learned jointly with the mean rather than fixed or calibrated after the fact.
 2. **A chronological validation protocol.** Twelve expanding-window monthly folds choose the feature tier, network width, and epoch budget on development data only. The 12-month holdout is read once, after the configuration is frozen.
-3. **An ex-ante contract simulator.** Each development year is replayed onto the holdout calendar; the frozen model prices every scenario; every offer is costed under every scenario; scenario costs are combined by the law of total variance; and offers are ranked by `E[cost] + λ·SD[cost]` for λ ∈ {0, 0.5, 1.0, 1.645}.
+3. **A contract simulator driven by forecasts, not hindsight.** Each development year is replayed onto the holdout calendar; the frozen model prices every scenario; every offer is costed under every scenario; scenario costs are combined by the law of total variance; and offers are ranked by `E[cost] + λ·SD[cost]` for λ ∈ {0, 0.5, 1.0, 1.645}.
 
-The result is a defensible ranking, not a guarantee. The selected model underpredicted the holdout year's price level, and its holdout intervals are too narrow: nominal 95% intervals covered 74% of hours. The ex-ante recommendation was nevertheless correct for the apartment (zero regret, Spearman 1.000) and nearly correct for the detached house (€46/yr regret against a fixed 24-month offer, Spearman 0.881–0.952). The main reason is that every fixed alternative was priced even higher ex ante, not that the spot forecast was accurate.
+The result is a defensible ranking, not a guarantee. The selected model underpredicted the holdout year's price level, and its holdout intervals are too narrow: nominal 95% intervals covered 74% of hours. The recommendation made before the year started was nevertheless correct for the apartment (zero regret, Spearman 1.000) and nearly correct for the detached house (€46/yr regret against a fixed 24-month offer, Spearman 0.881–0.952). The main reason is that every fixed alternative had a higher forecast bill, not that the spot forecast was accurate.
 
 A post-hoc holdout rerun of the wider 64×32 candidate did not improve the probabilistic result. At a matched 56-epoch budget it lowered MAE slightly (2.46 vs 2.51 c/kWh) but raised NLL from 4.93 to 7.97 and reduced 95% interval coverage from 74.0% to 67.4%. At the 190-epoch budget the existing final-training rule would have chosen for it, NLL rose to 13.63 and coverage fell to 60.2%. The 32×16 configuration therefore stands. See §7.1 and [`HOLDOUT_COMPARISON.md`](HOLDOUT_COMPARISON.md).
 
@@ -318,7 +318,7 @@ S_\lambda = E[C] + \lambda\,\operatorname{SD}(C).
 
 ---
 
-## 9. Ex-ante contract backtest
+## 9. Forecast vs. actual contract backtest
 
 ### 9.1 No-look-ahead protocol
 
@@ -361,13 +361,13 @@ Two 12-month scenarios are used: `development_year_1` (2023-12 → 2024-12) and 
 
 **Apartment.** Spot is the cheapest expected bill (€217), the cheapest 95% worst case (€242), and the cheapest realized bill (€268). The recommendation is exactly right: zero regret and perfect rank correlation. The small annual consumption means the fixed offers' monthly fees dominate, and spot's margin is low enough that even a poor price forecast does not overturn the ranking.
 
-**Detached house.** Spot is still recommended at every λ, but the realized bill is €1,840 against €1,794 for the 24-month fixed Korpela offer — a €46/yr (2.5%) regret. The realised spot bill is about 39% above the €1,326 forecast because the holdout price level was higher than the replayed development years. Fixed offers were nonetheless priced even higher ex ante: the cheapest fixed expectation was €1,747, and at λ = 1.645 spot's 95% worst case of €1,638 remained below that. The ranking therefore made the right decision given its inputs, even though the point forecast was biased low.
+**Detached house.** Spot is still recommended at every λ, but the realized bill is €1,840 against €1,794 for the 24-month fixed Korpela offer — a €46/yr (2.5%) regret. The realised spot bill is about 39% above the €1,326 forecast because the holdout price level was higher than the replayed development years. Fixed offers nonetheless had even higher forecast bills: the cheapest fixed expectation was €1,747, and at λ = 1.645 spot's 95% worst case of €1,638 remained below that. The ranking therefore made the right decision given its inputs, even though the point forecast was biased low.
 
 The Spearman correlation for the house rises from 0.881 to 0.952 at λ = 1.645 because the risk penalty pushes the wind-spot offer below the fixed Korpela offer, which matches the realized order more closely. For the apartment the ranking is already perfect, so λ does not change it.
 
 ### 9.3 What the backtest does and does not show
 
-It shows that the cost model, scenario replay, and ranking logic are internally consistent and that the recommendation is robust to the risk-aversion weights tested. It does not show that spot will always win: the result depends on the offer catalog, the two replayed weather years, the synthetic load profiles, and the fact that the holdout year's price level happened to make fixed offers relatively expensive. The €46 regret for the house is a realistic reminder that a good ex-ante decision can still lose to a fixed contract ex post.
+It shows that the cost model, scenario replay, and ranking logic are internally consistent and that the recommendation is robust to the risk-aversion weights tested. It does not show that spot will always win: the result depends on the offer catalog, the two replayed weather years, the synthetic load profiles, and the fact that the holdout year's price level happened to make fixed offers relatively expensive. The €46 regret for the house is a realistic reminder that a good forecast decision can still lose to a fixed contract in the actual year.
 
 ---
 
@@ -425,6 +425,6 @@ Key artifacts:
 
 ## 12. Conclusion
 
-The project delivers a complete, reproducible pipeline from raw Finnish grid data to a household contract recommendation. The probabilistic model is trained by Gaussian maximum likelihood, selected on twelve chronological validation folds, frozen before the holdout is read, and used ex ante through replayed development-year scenarios. The contract simulator applies Finnish VAT, AR(1) hourly error correlation, fixed/spot/hybrid billing rules, and a risk-aversion ranking.
+The project delivers a complete, reproducible pipeline from raw Finnish grid data to a household contract recommendation. The probabilistic model is trained by Gaussian maximum likelihood, selected on twelve chronological validation folds, frozen before the holdout is read, and used before the year starts through replayed development-year scenarios. The contract simulator applies Finnish VAT, AR(1) hourly error correlation, fixed/spot/hybrid billing rules, and a risk-aversion ranking.
 
 The empirical result is nuanced. Spot is the recommendation at every risk weight for both profiles, and the apartment result is optimal. The detached-house result is a €46/yr regret against a fixed offer, driven by a holdout price level the model did not anticipate. The model's intervals are overconfident, and the selection is unstable across folds. A post-hoc holdout rerun of the wider 64×32 candidate did not improve likelihood or interval coverage, so the frozen 32×16 configuration stands. Those are the honest boundaries of the current result: the decision framework is sound, but the price model's calibration and stability are the work that remains before the recommendation should be treated as more than a well-documented benchmark.

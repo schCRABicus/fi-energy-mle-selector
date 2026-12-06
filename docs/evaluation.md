@@ -54,7 +54,7 @@ print(cost.expected_eur, cost.std_eur, cost.monthly)
 
 The calculators are pure: they do not fit a model or choose a contract. `spot_table` is the caller's forecast or realized price path. A fair backtest uses only inputs known at contract start (see the next section), and the offer catalog is a single snapshot from its retrieval date, not the offers available when the holdout year began.
 
-## Ex-ante contract backtest
+## Forecast vs. actual contract backtest
 
 [`src/fi_energy/evaluation/scenarios.py`](../src/fi_energy/evaluation/scenarios.py) replays each development year onto the holdout calendar. A holdout hour is matched to a development row by local `Europe/Helsinki` `(month, day, hour, UTC offset)`, never by realised holdout weather, wind, or load; calendar features are then recomputed from the holdout timestamp. [`src/fi_energy/evaluation/backtest.py`](../src/fi_energy/evaluation/backtest.py) drives the frozen model once per scenario, rebuilds each household load profile from that scenario's replayed weather, prices every offer under every scenario, and combines the scenario costs with the law of total variance: `E = mean(E_s)`, `Var = mean(Var_s) + mean((E_s − E)²)`.
 
@@ -64,7 +64,7 @@ uv run python scripts/backtest_contracts.py
 
 The run uses two 12-month scenarios (`development_year_1`: 2023-12 → 2024-12, `development_year_2`: 2024-12 → 2025-12). Source gaps and the delivery-hour boundary trim the comparison to 8,357 of the 8,604 holdout hours. Offers are ranked by `E[cost] + λ · SD[cost]` and then scored against the bill each offer really produced on the holdout:
 
-| Profile | λ | Recommended | E[€/yr] | SD[€/yr] | Realized[€/yr] | Best realized | Regret[€/yr] | Spearman |
+| Profile | λ | Recommended | Expected[€/yr] | SD[€/yr] | Realized[€/yr] | Best realized | Regret[€/yr] | Spearman |
 | --- | ---: | :--- | ---: | ---: | ---: | :--- | ---: | ---: |
 | apartment 2,500 kWh | 0 | `helen-oy-porssisahko` | 217 | 15 | 268 | `helen-oy-porssisahko` | 0 | 1.000 |
 | apartment 2,500 kWh | 0.5 | `helen-oy-porssisahko` | 217 | 15 | 268 | `helen-oy-porssisahko` | 0 | 1.000 |
@@ -75,7 +75,9 @@ The run uses two 12-month scenarios (`development_year_1`: 2023-12 → 2024-12, 
 | detached house 18,000 kWh | 1.0 | `helen-oy-porssisahko` | 1,326 | 189 | 1,840 | `korpelan-energia-oy-korpela-kesto-kiintea-24-kk` | 46 | 0.881 |
 | detached house 18,000 kWh | 1.645 | `helen-oy-porssisahko` | 1,326 | 189 | 1,840 | `korpelan-energia-oy-korpela-kesto-kiintea-24-kk` | 46 | 0.952 |
 
-Spot is recommended at every risk aversion for both profiles. For the apartment the recommendation is exactly right: it realizes €268/yr, the lowest bill, with zero regret and perfect rank correlation. For the house the recommendation is still the best ex-ante choice, but it realizes €1,840/yr against €1,794/yr for the 24-month fixed Korpela offer — a €46/yr (2.5%) regret. The realised spot bill is about 39% above the €1,326 forecast because the holdout price level was higher than the replayed development years; fixed offers were nonetheless priced even higher ex ante (the cheapest fixed expectation was €1,747), and at λ = 1.645 spot's 95% worst case of €1,638 remained below that. The house ranking's Spearman rises from 0.881 to 0.952 at λ = 1.645 because the risk penalty pushes the wind-spot offer below the fixed Korpela offer, matching the realized order more closely.
+*Expected* is the forecast bill `E[cost]` from the scenario replays; *realized* is the actual bill the same offer produces on the holdout price path. *Regret* is the recommendation's realized bill minus the cheapest realized bill, so zero regret means the recommended offer was also the cheapest after the fact. *Spearman* is the rank correlation between the forecast and realized orderings of the eight offers, with tied realized bills assigned averaged ranks; 1.0 means the orders are identical, and 0 means no monotone relationship. It measures whether the ranking got the ordering right, not whether the euro forecasts were accurate.
+
+Spot is recommended at every risk aversion for both profiles. For the apartment the recommendation is exactly right: it realizes €268/yr, the lowest bill, with zero regret and perfect rank correlation. For the house the recommendation is still the best forecast-based choice, but it realizes €1,840/yr against €1,794/yr for the 24-month fixed Korpela offer — a €46/yr (2.5%) regret. The realised spot bill is about 39% above the €1,326 forecast because the holdout price level was higher than the replayed development years; fixed offers nonetheless had even higher forecast bills (the cheapest fixed expectation was €1,747), and at λ = 1.645 spot's 95% worst case of €1,638 remained below that. The house ranking's Spearman rises from 0.881 to 0.952 at λ = 1.645 because the risk penalty pushes the wind-spot offer below the fixed Korpela offer, matching the realized order more closely.
 
 The JSON and CSV records are `data/3y/evaluation/contract_backtest.json` and `contract_rankings.csv`; the CSV carries every offer's forecast rank, realized rank, expected, standard deviation, risk score, realized cost, and regret for each profile and λ. `fi_energy.evaluation.backtest.LIMITATIONS` records the caveats below, and the JSON embeds them alongside the protocol and checks.
 
@@ -89,7 +91,7 @@ Key limitations, in addition to the stage-specific notes above:
 
 ## Phase 5 diagnostics
 
-[`REPORT.md`](../REPORT.md) is the final write-up: the Gaussian MLE derivation, the 24-feature Finnish-grid rationale, validation selection and ablation benchmarks, holdout calibration, contract cost formulas, and the ex-ante backtest with its limitations. The Phase 5 figures are produced by three scripts that share [`scripts/_plotting.py`](../scripts/_plotting.py) for the validated palette and chart styling:
+[`REPORT.md`](../REPORT.md) is the final write-up: the Gaussian MLE derivation, the 24-feature Finnish-grid rationale, validation selection and ablation benchmarks, holdout calibration, contract cost formulas, and the forecast-vs-actual contract backtest with its limitations. The Phase 5 figures are produced by three scripts that share [`scripts/_plotting.py`](../scripts/_plotting.py) for the validated palette and chart styling:
 
 - [`scripts/plot_forecast_uncertainty.py`](../scripts/plot_forecast_uncertainty.py) draws `mean ± 1.96σ` for the coldest low-wind winter week and the windiest warm summer week. The weeks are selected reproducibly by `select_contrast_weeks` in [`src/fi_energy/evaluation/diagnostics.py`](../src/fi_energy/evaluation/diagnostics.py), which requires complete local-calendar weeks.
 - [`scripts/plot_calibration.py`](../scripts/plot_calibration.py) plots nominal Gaussian confidence against empirical holdout coverage using `calibration_curve`.
