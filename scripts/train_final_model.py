@@ -30,7 +30,7 @@ from fi_energy.evaluation.selection import (
     price_table_summary,
     realized_price_table,
 )
-from fi_energy.features.ablation import FEATURE_TIERS
+from fi_energy.features.ablation import FEATURE_TIER_REGISTRY
 from fi_energy.training import DEFAULT_SPLIT, HeteroscedasticModel, MLPConfig
 
 from _cli import ROOT, display, iso, write_json
@@ -75,7 +75,8 @@ def main() -> int:
         selection = _load_selection(selection_path)
         tier_key = str(selection["selected"]["tier"])
         tier = next(
-            (item for item in FEATURE_TIERS if item.key == tier_key), None
+            (item for item in FEATURE_TIER_REGISTRY if item.key == tier_key),
+            None,
         )
         if tier is None:
             raise ValueError(f"Selected tier {tier_key!r} is unknown.")

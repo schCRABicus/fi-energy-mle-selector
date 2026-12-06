@@ -30,7 +30,7 @@ from fi_energy.datasets.alignment import TIMESTAMP_COLUMN
 from fi_energy.evaluation.scenarios import shift_to_delivery
 from fi_energy.features.ablation import (
     FeatureTier,
-    augment_with_expanded_features,
+    augment_for_tier,
     complete_cases,
 )
 from fi_energy.features.dataset import TARGET_COLUMN
@@ -55,6 +55,7 @@ __all__ = [
     "option_label",
     "out_of_fold_residuals",
     "predicted_price_table",
+    "prepare_common_table",
     "prepare_feature_table",
     "realized_price_table",
     "score_option",
@@ -200,19 +201,45 @@ def prepare_feature_table(
     """
     Returns the complete-case rows for ``tier``.
 
-    Expanded-tier columns are built from ``source`` when they are absent from
-    ``dataset``. Rows missing any tier feature or the target are dropped, so
-    every candidate is scored on the same rows.
+    Generated tier columns are built from ``source`` when they are absent from
+    ``dataset``. Rows missing any tier feature or the target are dropped.
     """
     if not isinstance(dataset, pa.Table):
         raise TypeError(
             f"dataset must be a pyarrow Table, got {type(dataset).__name__}."
         )
-    missing = [name for name in tier.columns if name not in dataset.column_names]
-    augmented = (
-        augment_with_expanded_features(dataset, source) if missing else dataset
-    )
+    augmented = augment_for_tier(dataset, source, tier)
     return complete_cases(augmented, (*tier.columns, TARGET_COLUMN))
+
+
+def prepare_common_table(
+    dataset: pa.Table,
+    source: pa.Table,
+    tiers: Sequence[FeatureTier],
+) -> pa.Table:
+    """
+    Returns the rows complete for every candidate tier.
+
+    All candidates must be scored on the same sample, otherwise a tier that
+    demands longer lags looks better or worse only because it was evaluated on
+    different hours. Every candidate's generated columns are built first, then
+    rows missing any candidate feature or the target are dropped.
+    """
+    if not isinstance(dataset, pa.Table):
+        raise TypeError(
+            f"dataset must be a pyarrow Table, got {type(dataset).__name__}."
+        )
+    if not tiers:
+        raise ValueError("At least one feature tier is required.")
+    table = dataset
+    for tier in tiers:
+        table = augment_for_tier(table, source, tier)
+    columns = tuple(
+        dict.fromkeys(
+            name for tier in tiers for name in tier.columns
+        )
+    )
+    return complete_cases(table, (*columns, TARGET_COLUMN))
 
 
 def fit_fold_model(

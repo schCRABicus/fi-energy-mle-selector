@@ -109,4 +109,53 @@ Each run writes a PNG and SVG under `reports/figures/` and a JSON record under `
 
 The post-hoc width check does not change the selected model. At a matched 56-epoch budget, 64×32 has a slightly lower MAE (2.46 vs 2.51 c/kWh native) but worse NLL (7.97 vs 4.93), RMSE (4.09 vs 3.95), level bias, and 95% coverage (67.4% vs 74.0%). At the pipeline's 190-epoch budget it degrades further (NLL 13.63, coverage 60.2%). The holdout has now been used for a second comparison, so [`HOLDOUT_COMPARISON.md`](../HOLDOUT_COMPARISON.md) labels the result descriptive rather than a new unbiased selection.
 
-The diagnostic logic is unit-tested in [`tests/test_evaluation_diagnostics.py`](../tests/test_evaluation_diagnostics.py); `uv run pytest -q` covers the full suite.
+## Iteration 2: validation-only comparisons (holdout unread)
+
+The holdout has already been read post-hoc for the frozen `domain` model, so the Iteration 2 experiments use the twelve development folds only. **The numbers in this section are not comparable to the holdout tables above.** They are validation-only, and the price-history model has not been run on the holdout.
+
+### Price-history features
+
+`scripts/evaluate_price_history.py` adds past-only spot prices to the 24 domain features: the current hour, 1h/2h/24h/168h lags, the 1h change, and 24h/168h trailing means and population standard deviations. Every lag is an exact timestamp lookup, so a missing intermediate hour stays null and no future row can enter an input. It scores both tiers on the same 17,105 common complete-case development rows across all twelve folds. A previous-hour persistence baseline uses the current hour's price to predict the next hour, with a constant Gaussian variance fitted on each fold's training residuals.
+
+| Tier | Features | Validation NLL | Validation RMSE (c/kWh) | Validation MAE (c/kWh) |
+| --- | ---: | ---: | ---: | ---: |
+| `domain` | 24 | 1.0794 ± 0.3696 | 2.9618 | 1.8412 |
+| `price_history` | 34 | 0.2955 ± 0.2510 | 1.6013 | 0.8787 |
+| persistence | 1 | 1.2042 | 1.8534 | 0.9476 |
+
+The ± is the across-fold sample standard deviation. The price-history tier beats the domain model and persistence on all three metrics. The domain model beats persistence on NLL but not on point error, so its variance head is doing real work even where its mean is worse. Outputs are `data/3y/models/price_history_evaluation.json`; tests cover exact-hour lookups, missing-hour nulls, future-row immunity, rolling statistics, and target exclusion.
+
+### Uncertainty recalibration
+
+`scripts/evaluate_uncertainty.py` compares four ways of turning the model's mean and standard deviation into intervals, again on the twelve development folds and without reading the holdout:
+
+- **Raw Gaussian:** the model's own `(μ, σ)`.
+- **Variance scaled:** `σ²` multiplied by `mean(z²)` from earlier out-of-sample folds.
+- **Constant variance:** the same mean with one variance equal to earlier out-of-sample mean squared error.
+- **Conformal:** `μ ± q · σ`, with `q` the split-conformal quantile of earlier absolute standardised residuals.
+
+Fold 1 calibrates on its own training residuals. Fold `k > 1` uses validation folds `1..k-1` only, so the calibration is online and causally ordered. Coverage is pooled across folds; interval width is the mean 95% width.
+
+| Tier | Method | NLL | 50% | 80% | 90% | 95% | Mean 95% width (c/kWh) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `domain` | raw Gaussian | 1.0794 | 56.8% | 84.2% | 91.2% | 94.3% | 9.120 |
+| `domain` | variance scaled | 1.0923 | 58.7% | 84.9% | 91.5% | 94.5% | 9.509 |
+| `domain` | constant variance | 3.6761 | 99.8% | 100.0% | 100.0% | 100.0% | 253.448 |
+| `domain` | conformal | — | 54.2% | 81.3% | 89.9% | 94.5% | 9.551 |
+| `price_history` | raw Gaussian | 0.2955 | 61.9% | 89.7% | 95.1% | 97.0% | 5.633 |
+| `price_history` | variance scaled | 0.2945 | 57.8% | 86.7% | 93.2% | 95.8% | 5.154 |
+| `price_history` | constant variance | 2.7656 | 99.5% | 100.0% | 100.0% | 100.0% | 85.855 |
+| `price_history` | conformal | — | 55.1% | 81.8% | 90.4% | 95.2% | 4.871 |
+
+The development folds do **not** reproduce the holdout's overconfidence: raw 95% coverage is 94.3% for `domain` and 97.0% for `price_history`. The online variance multiplier is close to 1 (mean 1.081, range 0.670–1.199 for `domain`; mean 0.836, range 0.617–1.018 for `price_history`), so scaling changes NLL little. A constant variance covers almost everything only by becoming uselessly wide. Conformal is closest to nominal and is narrower than raw for the price-history tier, but it is a small correction, not a fix for a shifted year.
+
+The holdout's 74% coverage at the 95% level is therefore a regime-shift symptom, not a global variance-scale error visible on development. The final `domain` model's holdout NLL is 4.93 and RMSE 3.95 c/kWh, against validation 1.08 and 2.96; holdout realised prices reach 77 c/kWh. A scale fitted on the development distribution cannot anticipate that. The practical consequence is to promote the price-history tier, whose mean and variance both improve and whose current-price input lets `σ` respond to the price level, then read the holdout once. For coverage under a future regime shift, maintain an online conformal calibration on recent residuals, or add heavy-tail/scenario uncertainty; a development-fitted global scale is not enough.
+
+The frozen production model remains `domain` 32×16. The recalibration report is `data/3y/models/uncertainty_recalibration.json`; the helper arithmetic lives in [`src/fi_energy/evaluation/recalibration.py`](../src/fi_energy/evaluation/recalibration.py).
+
+```bash
+uv run python scripts/evaluate_price_history.py
+uv run python scripts/evaluate_uncertainty.py
+```
+
+The diagnostic logic is unit-tested in [`tests/test_evaluation_diagnostics.py`](../tests/test_evaluation_diagnostics.py), and the price-history and recalibration helpers in [`tests/test_price_history.py`](../tests/test_price_history.py) and [`tests/test_recalibration.py`](../tests/test_recalibration.py); `uv run pytest -q` covers the full suite.

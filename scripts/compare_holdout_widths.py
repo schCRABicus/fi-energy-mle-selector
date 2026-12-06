@@ -40,7 +40,7 @@ from fi_energy.evaluation.selection import (
     prepare_feature_table,
     realized_price_table,
 )
-from fi_energy.features.ablation import FEATURE_TIERS, FeatureTier
+from fi_energy.features.ablation import FEATURE_TIER_REGISTRY, FeatureTier
 from fi_energy.features.dataset import TARGET_COLUMN
 from fi_energy.training import (
     DEFAULT_SPLIT,
@@ -272,7 +272,9 @@ def _load_selection(path: Path) -> dict[str, Any]:
 
 def _selected_tier(selection: dict[str, Any]) -> FeatureTier:
     key = str(selection["selected"]["tier"])
-    tier = next((item for item in FEATURE_TIERS if item.key == key), None)
+    tier = next(
+        (item for item in FEATURE_TIER_REGISTRY if item.key == key), None
+    )
     if tier is None:
         raise ValueError(f"Selected tier {key!r} is unknown.")
     return tier

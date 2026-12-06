@@ -26,12 +26,12 @@ from fi_energy.datasets.alignment import TIMESTAMP_COLUMN
 from fi_energy.evaluation.selection import (
     OptionScore,
     out_of_fold_residuals,
-    prepare_feature_table,
+    prepare_common_table,
     score_option,
     select_best,
     validation_autocorrelation,
 )
-from fi_energy.features.ablation import FEATURE_TIERS, FeatureTier
+from fi_energy.features.ablation import FEATURE_TIER_REGISTRY, FeatureTier
 from fi_energy.training import DEFAULT_SPLIT, MLPConfig, build_folds
 
 from _cli import ROOT, display, iso, write_json
@@ -106,9 +106,8 @@ def main() -> int:
         )
         development = _read_development(input_path)
         source = pq.read_table(source_path)
-        prepared = {
-            tier.key: _common_rows(development, source) for tier in tiers
-        }
+        common = prepare_common_table(development, source, tiers)
+        prepared = {tier.key: common for tier in tiers}
     except (OSError, pa.ArrowException, TypeError, ValueError) as exc:
         raise SystemExit(f"Model selection setup failed: {exc}") from exc
 
@@ -188,21 +187,6 @@ def _read_development(path: Path) -> pa.Table:
     )
 
 
-def _common_rows(
-    development: pa.Table,
-    source: pa.Table,
-) -> pa.Table:
-    """
-    Returns one row set for every candidate.
-
-    The expanded tier is the most demanding, so its complete cases are the
-    common set; each candidate then uses only its own columns on those rows.
-    This keeps the NLL comparison from being confounded by a different sample.
-    """
-    widest = FEATURE_TIERS[-1]
-    return prepare_feature_table(development, source, widest)
-
-
 def _parse_widths(text: str) -> tuple[tuple[int, ...], ...]:
     widths: list[tuple[int, ...]] = []
     for part in text.split(";"):
@@ -223,7 +207,7 @@ def _parse_widths(text: str) -> tuple[tuple[int, ...], ...]:
 
 def _parse_tiers(text: str) -> tuple[FeatureTier, ...]:
     keys = [part.strip() for part in text.split(",") if part.strip()]
-    known = {tier.key: tier for tier in FEATURE_TIERS}
+    known = {tier.key: tier for tier in FEATURE_TIER_REGISTRY}
     unknown = sorted(set(keys) - set(known))
     if unknown:
         raise ValueError(

@@ -16,6 +16,11 @@ from fi_energy.evaluation.diagnostics import (
     select_contrast_weeks,
     week_rows,
 )
+from fi_energy.evaluation.recalibration import (
+    conformal_quantile,
+    constant_variance,
+    variance_scale,
+)
 from fi_energy.evaluation.ranking import (
     CostForecast,
     RankedOffer,
@@ -75,6 +80,8 @@ __all__ = [
     "calibration_curve",
     "combine_scenario_costs",
     "common_timestamps",
+    "conformal_quantile",
+    "constant_variance",
     "evaluate_ranking",
     "fit_final_model",
     "fit_fold_model",
@@ -95,5 +102,6 @@ __all__ = [
     "shift_to_delivery",
     "spearman_rank_correlation",
     "validation_autocorrelation",
+    "variance_scale",
     "week_rows",
 ]

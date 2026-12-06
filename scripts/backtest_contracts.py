@@ -27,7 +27,7 @@ from fi_energy.contracts.offers import load_offer_catalog
 from fi_energy.datasets.alignment import TIMESTAMP_COLUMN
 from fi_energy.evaluation.backtest import BacktestResult, run_backtest
 from fi_energy.evaluation.scenarios import build_replay_scenarios
-from fi_energy.features.ablation import FEATURE_TIERS
+from fi_energy.features.ablation import FEATURE_TIER_REGISTRY
 from fi_energy.profiles.load_profile import DEFAULT_PROFILES
 from fi_energy.training import DEFAULT_SPLIT, HeteroscedasticModel
 
@@ -109,7 +109,8 @@ def main() -> int:
         model = HeteroscedasticModel.load(checkpoint_path)
         tier_key = str(metadata["tier"]["key"])
         tier = next(
-            (item for item in FEATURE_TIERS if item.key == tier_key), None
+            (item for item in FEATURE_TIER_REGISTRY if item.key == tier_key),
+            None,
         )
         if tier is None:
             raise ValueError(f"Unknown selected tier {tier_key!r}.")
