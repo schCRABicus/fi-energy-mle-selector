@@ -1,0 +1,46 @@
+{
+  "generated_at_utc": "2026-12-05T12:11:39.135661Z",
+  "status": "ok",
+  "source": {
+    "input": "/Users/schcrabicus/PycharmProjects/fi-energy-mle-selector/data/3y/dataset/hourly_dataset.parquet",
+    "predicted": "/Users/schcrabicus/PycharmProjects/fi-energy-mle-selector/data/3y/models/holdout_spot_prices.parquet",
+    "realized": "/Users/schcrabicus/PycharmProjects/fi-energy-mle-selector/data/3y/models/holdout_realized_prices.parquet"
+  },
+  "figure": "/Users/schcrabicus/PycharmProjects/fi-energy-mle-selector/reports/figures/forecast_uncertainty_weeks.png",
+  "interval": "mean +/- 1.96 * std (95%)",
+  "weeks": [
+    {
+      "kind": "winter",
+      "heading": "Freezing, low-wind winter week",
+      "label": "30 Jan – 5 Feb 2026",
+      "start_utc": "2026-01-29T22:00:00Z",
+      "end_utc": "2026-02-05T22:00:00Z",
+      "rows": 168,
+      "mean_temperature_c": -14.24107145127796,
+      "mean_wind_mw": 1768.3215349891357,
+      "mae_c_kwh": 12.676853927579662,
+      "bias_c_kwh": 12.676853927579662,
+      "coverage_95": 0.40476190476190477
+    },
+    {
+      "kind": "summer",
+      "heading": "Windy summer week",
+      "label": "6 Aug – 12 Aug 2026",
+      "start_utc": "2026-08-05T21:00:00Z",
+      "end_utc": "2026-08-12T21:00:00Z",
+      "rows": 168,
+      "mean_temperature_c": 17.229761872972762,
+      "mean_wind_mw": 3286.284464518229,
+      "mae_c_kwh": 1.6453021226473372,
+      "bias_c_kwh": -1.5161327095467638,
+      "coverage_95": 1.0
+    }
+  ],
+  "checks": {
+    "winter_has_full_week": true,
+    "summer_has_full_week": true,
+    "winter_is_colder": true,
+    "summer_is_windier": true,
+    "prices_are_finite": true
+  }
+}

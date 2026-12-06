@@ -10,3 +10,5 @@ venv/
 .ipynb_checkpoints/
 # macOS Finder metadata
 .DS_Store
+*DO_NOT_COMMIT_*
+*_DO_NOT_COMMIT*
