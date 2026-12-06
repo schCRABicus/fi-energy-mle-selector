@@ -62,28 +62,28 @@ The development window is tiled by 12 expanding-window monthly folds. Fold 1 tra
 
 For each hour `t`, the network sees a feature vector `x_t` and outputs two numbers:
 
-\[
+$$
 \mu_\theta(x_t) \in \mathbb{R}, \qquad
 \sigma^2_\theta(x_t) > 0.
-\]
+$$
 
 The model assumes
 
-\[
+$$
 y_t \mid x_t \sim \mathcal{N}\!\left(\mu_\theta(x_t),\, \sigma^2_\theta(x_t)\right),
-\]
+$$
 
 with hours treated as independent for training. The likelihood over `N` rows is
 
-\[
+$$
 L(\theta) = \prod_{t=1}^{N}
 (2\pi\sigma_t^2)^{-1/2}
 \exp\!\left(-\frac{(y_t-\mu_t)^2}{2\sigma_t^2}\right),
-\]
+$$
 
 where `μ_t = μ_θ(x_t)` and `σ_t² = σ²_θ(x_t)`. Maximising the likelihood is equivalent to minimising the negative log-likelihood
 
-\[
+$$
 \mathcal{L}(\theta)
 = \frac{1}{N}\sum_{t=1}^{N}
 \left[
@@ -91,7 +91,7 @@ where `μ_t = μ_θ(x_t)` and `σ_t² = σ²_θ(x_t)`. Maximising the likelihood
 + \ln \sigma_t^2\right)
 \right]
 + \frac{1}{2}\ln(2\pi).
-\]
+$$
 
 The final constant is omitted in training; `gaussian_nll_loss` implements this expression without it.
 
@@ -99,18 +99,18 @@ The final constant is omitted in training; `gaussian_nll_loss` implements this e
 
 MSE trains only the mean and treats every hour's error as equally important. Gaussian NLL trains both heads and lets the model say *where* it is uncertain. The two terms have opposite pressures:
 
-- the squared standardised error \((y-\mu)^2/\sigma^2\) rewards a small variance when the mean is accurate;
-- the log-variance term \(\ln\sigma^2\) punishes a variance that is too small.
+- the squared standardised error $(y-\mu)^2/\sigma^2$ rewards a small variance when the mean is accurate;
+- the log-variance term $\ln\sigma^2$ punishes a variance that is too small.
 
-A model that predicts near-zero variance for a hard hour buys a large squared-error penalty; a model that predicts a huge variance everywhere pays the log penalty. The optimum is an input-dependent variance that reflects the actual error scale. This is also why NLL can be dominated by a few overconfident hours: a single \((y-\mu)^2/\sigma^2\) blow-up can outweigh many well-calibrated rows.
+A model that predicts near-zero variance for a hard hour buys a large squared-error penalty; a model that predicts a huge variance everywhere pays the log penalty. The optimum is an input-dependent variance that reflects the actual error scale. This is also why NLL can be dominated by a few overconfident hours: a single $(y-\mu)^2/\sigma^2$ blow-up can outweigh many well-calibrated rows.
 
 ### 3.3 Architecture and variance floor
 
 `HeteroscedasticPriceNet` is a shared ReLU trunk with two linear heads. The variance head is passed through
 
-\[
+$$
 \sigma^2 = \operatorname{Softplus}(h_{\text{var}}) + 10^{-4},
-\]
+$$
 
 so the variance is strictly positive and never collapses to zero. Dropout `0.1` after each hidden ReLU and Adam weight decay `1e-4` reduce variance-head memorisation across the 24 features.
 
@@ -118,16 +118,16 @@ so the variance is strictly positive and never collapses to zero. Dropout `0.1` 
 
 The network is trained on a standardised target
 
-\[
+$$
 z_t = \frac{y_t - \bar y}{s_y},
-\]
+$$
 
-where \(\bar y\) and \(s_y\) are the training-row mean and standard deviation. Predictions are mapped back with
+where $\bar y$ and $s_y$ are the training-row mean and standard deviation. Predictions are mapped back with
 
-\[
+$$
 \mu_t = \bar y + s_y\hat\mu_t, \qquad
 \sigma_t^2 = s_y^2\hat\sigma_t^2.
-\]
+$$
 
 Standardising the target changes the NLL only by an additive constant, so the optimisation is unchanged, but it makes the `1e-4` floor scale-appropriate and stabilises the variance head. Checkpoints store the target statistics; version-1 checkpoints trained on the raw target are rejected.
 
@@ -135,16 +135,16 @@ Standardising the target changes the NLL only by an additive constant, so the op
 
 The training likelihood treats hours as independent, but forecast errors are not. The calculators model the standardised error as AR(1):
 
-\[
+$$
 e_t = \frac{y_t-\mu_t}{\sigma_t}, \qquad
 e_t = \rho e_{t-1} + \eta_t, \qquad |\rho| < 1.
-\]
+$$
 
-`estimate_error_autocorrelation` estimates `ρ` as the lag-one autocorrelation of out-of-fold residuals. The final model uses `ρ = 0.8442`, estimated from 8,565 validation residuals. For an annual spot bill with hourly weights \(w_t = q_t\sigma_t/100\),
+`estimate_error_autocorrelation` estimates `ρ` as the lag-one autocorrelation of out-of-fold residuals. The final model uses `ρ = 0.8442`, estimated from 8,565 validation residuals. For an annual spot bill with hourly weights $w_t = q_t\sigma_t/100$,
 
-\[
+$$
 \operatorname{Var}(C) = \sum_{s,t} w_s\,\rho^{|s-t|}\,w_t,
-\]
+$$
 
 which recovers the independent-hours formula when `ρ = 0`. Ignoring `ρ` would understate the uncertainty of a spot contract substantially.
 
@@ -172,8 +172,8 @@ One naming caveat: the module docstring for `wind_temp_interaction` describes it
 ### 5.1 Protocol
 
 - **Twelve monthly expanding-window folds** on the development window.
-- **Nine candidates:** three feature tiers (`basic` 6, `domain` 24, `expanded` 84) × three widths (32×16, 64×32, 128×64).
-- **Same rows for every candidate:** 17,105 common complete-case development rows, so the comparison is not confounded by different missingness.
+- **Nine Phase 4 candidates:** three feature tiers (`basic` 6, `domain` 24, `expanded` 84) × three widths (32×16, 64×32, 128×64). Iteration 2 adds one tier (`price_history`, 34) × the same three widths.
+- **Same rows within each sweep:** the Phase 4 candidates share 17,105 common complete-case development rows, and the three `price_history` widths share 17,346 complete-case rows, so neither comparison is confounded by different missingness. The two sweeps use slightly different row sets and are therefore reported separately.
 - **Selection metric:** lowest mean Gaussian validation NLL across the 12 folds; ties break on mean validation RMSE.
 - **Holdout:** never opened during selection; `model_selection.json` records `holdout_read: false`.
 
@@ -195,9 +195,19 @@ uv run python scripts/select_model.py
 | expanded | 64×32 | 1.171 | 0.523 | 2.878 | 1.841 |
 | expanded | 128×64 | 1.198 | 0.470 | 2.845 | 1.837 |
 
-The frozen configuration is **`domain`, 32×16**. The NLL margin over `expanded` 32×16 is only 0.005, well inside the 0.37 fold-to-fold standard deviation; `domain` 64×32 has a slightly lower RMSE (2.869) but a worse NLL (1.099). This is a decision made under uncertainty, not a decisive separation.
+The frozen Phase 4 configuration is **`domain`, 32×16**. The NLL margin over `expanded` 32×16 is only 0.005, well inside the 0.37 fold-to-fold standard deviation; `domain` 64×32 has a slightly lower RMSE (2.869) but a worse NLL (1.099). This is a decision made under uncertainty, not a decisive separation.
 
-The selected candidate is also unstable across folds: its best epoch ranges from 2 to 138. Folds 8 and 9 stop at epoch 2, and fold 9 contributes the worst NLL (2.124) and RMSE (5.688). The current work does not average seeds or ensembles across folds; that is the most obvious route to a more stable selection. The selection below is the Phase 4 baseline; Iteration 2 reran the same protocol with a price-history tier and selected `price_history` 128×64 (§12).
+The Iteration 2 sweep is separate. On the 17,346 complete-case rows available to the `price_history` tier, every width improves over the `domain` result and the widest network wins on all three metrics:
+
+| Tier | Width | Mean validation NLL | NLL std | Mean validation RMSE | Mean validation MAE |
+| --- | :---: | ---: | ---: | ---: | ---: |
+| price_history | 32×16 | 0.3157 | 0.2209 | 1.6234 | 0.9034 |
+| price_history | 64×32 | 0.2453 | 0.2414 | 1.5699 | 0.8568 |
+| **price_history** | **128×64** | **0.2064** | 0.2721 | **1.5395** | **0.8410** |
+
+The promoted configuration is **`price_history`, 128×64**. For reference, the `domain` tier's mean validation NLL on the shared 17,105 rows is 1.079, so the gain is far larger than the fold-to-fold spread; the price-history NLL standard deviation is 0.272. The final fit, holdout confirmation, and backtest are in §12.
+
+The Phase 4 selected candidate is also unstable across folds: its best epoch ranges from 2 to 138. Folds 8 and 9 stop at epoch 2, and fold 9 contributes the worst NLL (2.124) and RMSE (5.688). The current work does not average seeds or ensembles across folds; that is the most obvious route to a more stable selection. The Phase 4 selection remains the baseline; the Iteration 2 winner is the production model (§12).
 
 ### 5.3 Error autocorrelation
 
@@ -304,9 +314,9 @@ The catalog contains eight household offers digitized from the sahkonhinta.fi co
 
 | Pricing model | Expected annual cost | Standard deviation |
 | --- | --- | --- |
-| Fixed / wind fixed | \(12f + rQ/100\) | 0 |
-| Spot / wind spot | \(12f + \sum_t q_t(\mu_t+m)/100\) | \(\sqrt{\sum_{s,t} w_s\rho^{\lvert s-t\rvert}w_t}\), \(w_t=q_t\sigma_t/100\) |
-| Hybrid | \(12f + \sum_m (\text{base} + \text{adjustment}_m)Q_m/100\) | Propagates hourly \(\sigma_t\); the monthly adjustment is clipped exactly when a cap is present |
+| Fixed / wind fixed | $12f + rQ/100$ | 0 |
+| Spot / wind spot | $12f + \sum_t q_t(\mu_t+m)/100$ | $\sqrt{\sum_{s,t} w_s\rho^{\lvert s-t\rvert}w_t}$, $w_t=q_t\sigma_t/100$ |
+| Hybrid | $12f + \sum_m (\text{base} + \text{adjustment}_m)Q_m/100$ | Propagates hourly $\sigma_t$; the monthly adjustment is clipped exactly when a cap is present |
 
 Here `f` is the monthly fee, `r` the fixed c/kWh rate, `Q` annual kWh, `q_t` hourly kWh, `μ_t` the predicted spot price, `m` the retailer margin, and `σ_t` the predicted standard deviation. The hybrid adjustment compares consumption-weighted spot price with the monthly average spot price and applies the offer's factor and cap.
 
@@ -316,9 +326,9 @@ Finnish VAT is applied to the model's VAT-exclusive prices before costing the VA
 
 For risk aversion `λ`, offers are ordered by
 
-\[
+$$
 S_\lambda = E[C] + \lambda\,\operatorname{SD}(C).
-\]
+$$
 
 `λ = 0` is risk-neutral; `λ = 1.645` adds a one-sided 95% worst-case penalty under a Gaussian approximation. The realized cost is computed separately from the holdout price path and the published load profiles, and is used only for scoring.
 
@@ -338,11 +348,11 @@ At contract start the household does not know the coming year's weather, wind, l
 4. Each household load profile is rebuilt from that scenario's replayed weather.
 5. Every offer is costed under every scenario; scenario costs are combined with the law of total variance:
 
-\[
+$$
 E[C] = \frac{1}{S}\sum_s E[C_s], \qquad
 \operatorname{Var}(C) = \frac{1}{S}\sum_s \operatorname{Var}(C_s)
 + \frac{1}{S}\sum_s \left(E[C_s]-E[C]\right)^2.
-\]
+$$
 
 6. The ranking is scored against the realised holdout bill on the hours covered by every scenario and profile.
 
