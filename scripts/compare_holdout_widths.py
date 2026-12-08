@@ -40,8 +40,11 @@ from fi_energy.evaluation.selection import (
     prepare_feature_table,
     realized_price_table,
 )
-from fi_energy.features.ablation import FEATURE_TIER_REGISTRY, FeatureTier
-from fi_energy.features.dataset import TARGET_COLUMN
+from fi_energy.features import (
+    FEATURE_TIER_REGISTRY,
+    TARGET_COLUMN,
+    FeatureTier,
+)
 from fi_energy.training import (
     DEFAULT_SPLIT,
     HeteroscedasticModel,

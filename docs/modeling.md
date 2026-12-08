@@ -50,7 +50,7 @@ To stop the variance head memorising noise across the 24 features, the network a
 
 > The numbers in this section were produced before the heteroscedastic model standardised its target. Re-run [`scripts/ablate_features.py`](../scripts/ablate_features.py) before relying on the NLL comparison; the variance-head overconfidence described below is the failure that change targets.
 
-[`src/fi_energy/features/ablation.py`](../src/fi_energy/features/ablation.py) defines three nested feature sets and the deterministic expansion used by [`scripts/ablate_features.py`](../scripts/ablate_features.py):
+[`src/fi_energy/features/catalog.py`](../src/fi_energy/features/catalog.py) registers three nested feature tiers defined under [`src/fi_energy/features/tiers/`](../src/fi_energy/features/tiers/), with the deterministic expansion in [`tiers/expanded.py`](../src/fi_energy/features/tiers/expanded.py), for [`scripts/ablate_features.py`](../scripts/ablate_features.py):
 
 | Tier | Features | Contents |
 | --- | ---: | --- |
@@ -153,7 +153,7 @@ The holdout is materially harder than validation: NLL rises from 1.08 to 4.93 an
 
 ## Iteration 2: price-history promotion
 
-The Phase 4 holdout gap was a regime shift that the `domain` model could not see coming, because none of its 24 features carries the current price level. [`src/fi_energy/features/ablation.py`](../src/fi_energy/features/ablation.py) therefore defines a `price_history` tier: the 24 domain features plus ten past-only spot-price features (current hour, 1h/2h/24h/168h lags, the 1h change, and 24h/168h trailing means and population standard deviations). Every lag is an exact timestamp lookup, so missing intermediate hours stay null and no future row can enter an input. The tier definition and its leakage tests are described in [Features](features.md#price-history-features-iteration-2).
+The Phase 4 holdout gap was a regime shift that the `domain` model could not see coming, because none of its 24 features carries the current price level. [`src/fi_energy/features/catalog.py`](../src/fi_energy/features/catalog.py) therefore registers a `price_history` tier defined in [`tiers/price_history.py`](../src/fi_energy/features/tiers/price_history.py), with its generated columns built there: the 24 domain features plus ten past-only spot-price features (current hour, 1h/2h/24h/168h lags, the 1h change, and 24h/168h trailing means and population standard deviations). Every lag is an exact timestamp lookup, so missing intermediate hours stay null and no future row can enter an input. The tier definition and its leakage tests are described in [Features](features.md#price-history-features-iteration-2).
 
 Selection reruns the same twelve-fold protocol on the price-history tier, using `prepare_feature_table` to append the generated columns before the common complete-case filter. On 17,346 development rows:
 

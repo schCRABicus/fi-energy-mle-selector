@@ -1,4 +1,14 @@
-"""The FeatureCatalog domain object: an ordered, validated set of groups."""
+"""The central feature catalog: groups and the model-selection tiers.
+
+The catalog owns both halves of the feature vocabulary:
+
+* ``groups`` are the Phase 2 producers of the stored 24-feature dataset.
+* ``tiers`` are named model input sets, optionally with an on-demand
+  augmenter for generated columns outside the stored dataset.
+
+Definitions live in ``features/groups/`` and ``features/tiers/``, one module
+per group or tier; the catalog assembles them and exposes them together.
+"""
 
 from __future__ import annotations
 
@@ -8,13 +18,10 @@ from typing import Any
 import pyarrow as pa
 
 from fi_energy.features.group import FeatureGroup
-from fi_energy.features.groups import (
-    CalendarFeatureGroup,
-    InteractionFeatureGroup,
-    ThermalDemandFeatureGroup,
-    WindRatiosFeatureGroup,
-)
+from fi_energy.features.groups import DEFAULT_GROUPS
 from fi_energy.features.spec import FeatureSpec
+from fi_energy.features.tier import FeatureTier
+from fi_energy.features.tiers import FEATURE_TIER_REGISTRY
 
 __all__ = ["DEFAULT_CATALOG", "FeatureCatalog"]
 
@@ -22,20 +29,31 @@ __all__ = ["DEFAULT_CATALOG", "FeatureCatalog"]
 @dataclass(frozen=True, slots=True)
 class FeatureCatalog:
     """
-    An ordered collection of feature groups that can be computed together.
+    An ordered collection of feature groups and named model input tiers.
 
     Groups run in declaration order. A group may consume raw Phase 1 columns
     or features produced by any group listed before it; construction rejects
     duplicate group or feature names and out-of-order dependencies, so an
     invalid combination cannot reach the pipeline.
+
+    Tiers carry ordered feature specs and, where needed, the augmenter that
+    builds their generated columns. Construction rejects duplicate tier keys.
     """
 
     groups: tuple[FeatureGroup, ...]
+    tiers: tuple[FeatureTier, ...] = ()
 
     def __post_init__(self) -> None:
         groups = tuple(self.groups)
+        tiers = tuple(self.tiers)
         object.__setattr__(self, "groups", groups)
+        object.__setattr__(self, "tiers", tiers)
         _validate_groups(groups)
+        seen_keys: set[str] = set()
+        for tier in tiers:
+            if tier.key in seen_keys:
+                raise ValueError(f"Duplicate feature tier key {tier.key!r}.")
+            seen_keys.add(tier.key)
 
     @property
     def specs(self) -> tuple[FeatureSpec, ...]:
@@ -54,13 +72,21 @@ class FeatureCatalog:
                 return group
         raise KeyError(f"No feature group named {name!r}.")
 
+    def tier(self, key: str) -> FeatureTier:
+        """Returns the tier with ``key``, or raises ``KeyError``."""
+        for tier in self.tiers:
+            if tier.key == key:
+                return tier
+        raise KeyError(f"No feature tier named {key!r}.")
+
     def subset(self, *names: str) -> FeatureCatalog:
         """
         Returns a catalog of the named groups, in this catalog's order.
 
         Useful for feature-ablation tiers. The subset is validated like any
         other catalog, so omitting a group whose features another selected
-        group consumes raises ``ValueError``.
+        group consumes raises ``ValueError``. Tiers are omitted because they
+        describe the full catalog's input sets.
         """
         if not names:
             raise ValueError("Select at least one feature group.")
@@ -94,11 +120,6 @@ def _validate_groups(groups: tuple[FeatureGroup, ...]) -> None:
 
     group_names: set[str] = set()
     for group in groups:
-        if not isinstance(group, FeatureGroup):
-            raise TypeError(
-                "FeatureCatalog groups must be FeatureGroup values, got "
-                f"{type(group).__name__}."
-            )
         if group.name in group_names:
             raise ValueError(
                 f"Duplicate feature group name {group.name!r}."
@@ -134,10 +155,6 @@ def _validate_dependencies(
 
 
 DEFAULT_CATALOG = FeatureCatalog(
-    (
-        WindRatiosFeatureGroup(),
-        ThermalDemandFeatureGroup(),
-        InteractionFeatureGroup(),
-        CalendarFeatureGroup(),
-    )
+    DEFAULT_GROUPS,
+    FEATURE_TIER_REGISTRY,
 )

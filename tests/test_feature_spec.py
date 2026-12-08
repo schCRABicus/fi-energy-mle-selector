@@ -32,6 +32,12 @@ def test_feature_spec_normalizes_inputs_to_a_tuple():
     assert isinstance(spec.inputs, tuple)
 
 
+def test_feature_spec_accepts_an_observed_column_with_no_inputs():
+    spec = FeatureSpec("wind_mw", (), "Hourly wind generation, MW.")
+
+    assert spec.inputs == ()
+
+
 def test_feature_spec_is_immutable():
     spec = make_spec()
 
@@ -44,7 +50,6 @@ def test_feature_spec_is_immutable():
     [
         ({"name": ""}, "must not be empty"),
         ({"name": "not-valid"}, "valid Python identifier"),
-        ({"inputs": ()}, "at least one input"),
         ({"inputs": ("wind_mw", "wind_mw")}, "duplicate inputs"),
         ({"inputs": ("wind_penetration_ratio",)}, "itself as an input"),
         ({"inputs": "wind_mw"}, "not a string"),

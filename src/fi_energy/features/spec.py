@@ -1,4 +1,4 @@
-"""Immutable metadata describing one derived model feature."""
+"""Immutable metadata describing one model feature column."""
 
 from __future__ import annotations
 
@@ -10,11 +10,13 @@ __all__ = ["FeatureSpec"]
 @dataclass(frozen=True, slots=True)
 class FeatureSpec:
     """
-    Declares a derived feature's output name, inputs, and purpose.
+    Declares a feature column's name, inputs, and purpose.
 
     A spec is metadata only: the computation lives in the feature group that
     owns it, and group membership is established by the catalog. ``inputs`` may
     name raw Phase 1 columns or columns produced by an earlier feature group.
+    An observed source column has no inputs; a derived feature declares the
+    columns it consumes and is validated by its owning feature group.
     """
 
     name: str
@@ -35,10 +37,6 @@ class FeatureSpec:
             )
 
         inputs = tuple(self.inputs)
-        if not inputs:
-            raise ValueError(
-                f"Feature {self.name!r} must declare at least one input."
-            )
         if len(set(inputs)) != len(inputs):
             raise ValueError(f"Feature {self.name!r} has duplicate inputs.")
         if self.name in inputs:

@@ -30,7 +30,7 @@ from fi_energy.evaluation.selection import (
     price_table_summary,
     realized_price_table,
 )
-from fi_energy.features.ablation import FEATURE_TIER_REGISTRY
+from fi_energy.features import FEATURE_TIER_REGISTRY
 from fi_energy.training import DEFAULT_SPLIT, HeteroscedasticModel, MLPConfig
 
 from _cli import ROOT, display, iso, write_json

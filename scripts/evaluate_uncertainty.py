@@ -46,12 +46,12 @@ from fi_energy.evaluation.selection import (
     fit_fold_model,
     prepare_common_table,
 )
-from fi_energy.features.ablation import (
+from fi_energy.features import (
     FEATURE_TIER_REGISTRY,
     PRICE_HISTORY_TIER,
+    TARGET_COLUMN,
     FeatureTier,
 )
-from fi_energy.features.dataset import TARGET_COLUMN
 from fi_energy.training import (
     DEFAULT_SPLIT,
     MLPConfig,

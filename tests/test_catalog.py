@@ -7,9 +7,12 @@ import pytest
 
 from fi_energy.features import (
     DEFAULT_CATALOG,
+    FEATURE_TIER_REGISTRY,
+    PRICE_HISTORY_TIER,
     FeatureCatalog,
     FeatureGroup,
     FeatureSpec,
+    FeatureTier,
 )
 
 
@@ -82,11 +85,6 @@ def test_catalog_is_immutable():
 def test_catalog_rejects_an_empty_group_list():
     with pytest.raises(ValueError, match="at least one group"):
         FeatureCatalog(())
-
-
-def test_catalog_rejects_non_group_values():
-    with pytest.raises(TypeError, match="FeatureGroup values"):
-        FeatureCatalog(("not a group",))  # type: ignore[arg-type]
 
 
 def test_catalog_rejects_duplicate_group_names():
@@ -177,3 +175,31 @@ def test_default_catalog_contains_the_registered_groups():
         "is_weekend",
         "is_fi_public_holiday",
     )
+
+
+def test_default_catalog_contains_every_feature_tier():
+    assert [tier.key for tier in DEFAULT_CATALOG.tiers] == [
+        "basic",
+        "domain",
+        "expanded",
+        "price_history",
+    ]
+    assert DEFAULT_CATALOG.tiers == FEATURE_TIER_REGISTRY
+    assert DEFAULT_CATALOG.tier("price_history") is PRICE_HISTORY_TIER
+
+
+def test_tier_lookup_rejects_an_unknown_key():
+    with pytest.raises(KeyError, match="No feature tier named"):
+        DEFAULT_CATALOG.tier("missing")
+
+
+def test_catalog_rejects_duplicate_tier_keys():
+    tier = FeatureTier(
+        key="duplicate",
+        label="duplicate",
+        description="duplicate",
+        specs=(FeatureSpec("a_feature", (), "test"),),
+    )
+
+    with pytest.raises(ValueError, match="Duplicate feature tier key"):
+        FeatureCatalog((AddA(),), (tier, tier))

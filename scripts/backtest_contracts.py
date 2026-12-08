@@ -28,7 +28,7 @@ from fi_energy.datasets.alignment import TIMESTAMP_COLUMN
 from fi_energy.evaluation.backtest import BacktestResult, run_backtest
 from fi_energy.evaluation.scenarios import build_replay_scenarios
 from fi_energy.evaluation.selection import prepare_feature_table
-from fi_energy.features.ablation import FEATURE_TIER_REGISTRY
+from fi_energy.features import FEATURE_TIER_REGISTRY
 from fi_energy.profiles.load_profile import DEFAULT_PROFILES
 from fi_energy.training import DEFAULT_SPLIT, HeteroscedasticModel
 

@@ -12,8 +12,16 @@ import pyarrow.compute as pc
 from fi_energy.datasets.alignment import TIMESTAMP_COLUMN
 from fi_energy.features.build import build_feature_table
 from fi_energy.features.catalog import DEFAULT_CATALOG, FeatureCatalog
+from fi_energy.features.schema import (
+    DERIVED_FEATURE_COLUMNS,
+    FEATURE_COLUMNS,
+    RAW_FEATURE_COLUMNS,
+    SOURCE_TARGET_COLUMN,
+    TARGET_COLUMN,
+)
 
 __all__ = [
+    "DERIVED_FEATURE_COLUMNS",
     "FEATURE_COLUMNS",
     "RAW_FEATURE_COLUMNS",
     "SOURCE_TARGET_COLUMN",
@@ -21,38 +29,6 @@ __all__ = [
     "DatasetBuild",
     "build_training_dataset",
 ]
-
-SOURCE_TARGET_COLUMN = "spot_price_c_kwh"
-TARGET_COLUMN = "spot_price_next_hour_c_kwh"
-
-# Raw phase-1 fundamentals. Temperatures cover the three weather regions;
-# Helsinki radiation stands in for solar generation. Sparse wind-speed columns
-# are deliberately excluded so a complete-case dataset keeps every recent hour.
-RAW_FEATURE_COLUMNS: tuple[str, ...] = (
-    "wind_mw",
-    "wind_capacity_mw",
-    "consumption_mw",
-    "nuclear_mw",
-    "hydro_mw",
-    "se1_flow_mw",
-    "se3_flow_mw",
-    "ee_flow_mw",
-    "helsinki_temperature_c",
-    "vaasa_temperature_c",
-    "oulu_temperature_c",
-    "helsinki_radiation_wm2",
-)
-
-DERIVED_FEATURE_COLUMNS: tuple[str, ...] = DEFAULT_CATALOG.feature_names
-FEATURE_COLUMNS: tuple[str, ...] = (
-    RAW_FEATURE_COLUMNS + DERIVED_FEATURE_COLUMNS
-)
-
-if len(FEATURE_COLUMNS) != 24:
-    raise RuntimeError(
-        f"The training dataset must have 24 features, got "
-        f"{len(FEATURE_COLUMNS)}."
-    )
 
 _FLOAT32 = pa.float32()
 _ONE_HOUR = timedelta(hours=1)
@@ -273,7 +249,7 @@ def _prefix_matches_full(
     prefix = build_feature_table(source.slice(0, cut), catalog)
     return all(
         full[name].slice(0, cut).to_pylist() == prefix[name].to_pylist()
-        for name in DERIVED_FEATURE_COLUMNS
+        for name in catalog.feature_names
     )
 
 

@@ -33,14 +33,12 @@ from fi_energy.evaluation.selection import (
     score_option,
     select_best,
 )
-from fi_energy.features.ablation import (
+from fi_energy.features import (
     FEATURE_TIER_REGISTRY,
     PRICE_HISTORY_TIER,
-    FeatureTier,
-)
-from fi_energy.features.dataset import (
     SOURCE_TARGET_COLUMN,
     TARGET_COLUMN,
+    FeatureTier,
 )
 from fi_energy.training import (
     DEFAULT_SPLIT,

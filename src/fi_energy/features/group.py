@@ -128,6 +128,11 @@ def _validate_declaration(cls: type[FeatureGroup]) -> None:
                 f"{cls.__name__} specs must be FeatureSpec values, got "
                 f"{type(spec).__name__}."
             )
+        if not spec.inputs:
+            raise TypeError(
+                f"{cls.__name__} feature {spec.name!r} must declare at least "
+                "one input; a group produces derived features."
+            )
         if spec.name in seen:
             raise TypeError(
                 f"{cls.__name__} declares duplicate feature {spec.name!r}."

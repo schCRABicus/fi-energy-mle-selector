@@ -28,12 +28,8 @@ from fi_energy.contracts.costs.uncertainty import estimate_error_autocorrelation
 from fi_energy.contracts.costs.vat import add_fi_vat
 from fi_energy.datasets.alignment import TIMESTAMP_COLUMN
 from fi_energy.evaluation.scenarios import shift_to_delivery
-from fi_energy.features.ablation import (
-    FeatureTier,
-    augment_for_tier,
-    complete_cases,
-)
-from fi_energy.features.dataset import TARGET_COLUMN
+from fi_energy.features.schema import TARGET_COLUMN
+from fi_energy.features.tier import FeatureTier, complete_cases
 from fi_energy.training.mlp.config import MLPConfig
 from fi_energy.training.mlp.heteroscedastic.model import HeteroscedasticModel
 from fi_energy.training.mlp.tensors import target_vector
@@ -208,7 +204,7 @@ def prepare_feature_table(
         raise TypeError(
             f"dataset must be a pyarrow Table, got {type(dataset).__name__}."
         )
-    augmented = augment_for_tier(dataset, source, tier)
+    augmented = tier.apply(dataset, source)
     return complete_cases(augmented, (*tier.columns, TARGET_COLUMN))
 
 
@@ -233,7 +229,7 @@ def prepare_common_table(
         raise ValueError("At least one feature tier is required.")
     table = dataset
     for tier in tiers:
-        table = augment_for_tier(table, source, tier)
+        table = tier.apply(table, source)
     columns = tuple(
         dict.fromkeys(
             name for tier in tiers for name in tier.columns
