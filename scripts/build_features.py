@@ -12,9 +12,14 @@ from typing import Any
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from fi_energy.features import build_feature_table, describe_features
-from fi_energy.features.groups.calendar import HOLIDAY_COUNTRY, LOCAL_TIMEZONE
-from fi_energy.features.groups.thermal_demand import HEATING_BASE_TEMPERATURE_C
+from fi_energy.features import (
+    DEFAULT_CATALOG,
+    HEATING_BASE_TEMPERATURE_C,
+    HOLIDAY_COUNTRY,
+    LOCAL_TIMEZONE,
+    build_features,
+    describe_features,
+)
 
 from _cli import ROOT, display, iso
 
@@ -62,8 +67,8 @@ def main() -> int:
 
     try:
         source = pq.read_table(input_path)
-        features = build_feature_table(source)
-        description = describe_features(source, features)
+        features = build_features(DEFAULT_CATALOG, source)
+        description = describe_features(DEFAULT_CATALOG, source, features)
     except (OSError, pa.ArrowException, TypeError, ValueError, RuntimeError) as exc:
         raise SystemExit(f"Feature build failed: {exc}") from exc
 
@@ -232,14 +237,12 @@ def _print_summary(
     input_path: Path,
     description: dict[str, Any],
 ) -> None:
-    groups = ", ".join(description["groups"])
     print(
         f"source    {display(input_path)}  {description['rows']:,} rows",
         flush=True,
     )
     print(
-        f"features  {len(description['feature_columns'])}  "
-        f"(groups: {groups})",
+        f"features  {len(description['feature_columns'])}",
         flush=True,
     )
 

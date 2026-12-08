@@ -7,7 +7,7 @@ import pyarrow as pa
 import pytest
 
 from fi_energy.features import (
-    FEATURE_COLUMNS,
+    STORED_COLUMNS,
     FEATURE_TIER_REGISTRY,
     PRICE_HISTORY_TIER,
     SOURCE_TARGET_COLUMN,
@@ -43,7 +43,7 @@ def _dataset(hours: list[int]) -> pa.Table:
     columns: dict[str, pa.Array] = {
         "timestamp_utc": _timestamps(hours),
     }
-    for index, name in enumerate(FEATURE_COLUMNS):
+    for index, name in enumerate(STORED_COLUMNS):
         columns[name] = pa.array(
             [float(index + hour) for hour in hours],
             type=pa.float32(),
@@ -66,7 +66,7 @@ def test_price_tier_has_ten_past_only_columns():
     assert "spot_price_std_168h" in names
     assert TARGET_COLUMN not in names
     assert PRICE_HISTORY_TIER.key == "price_history"
-    assert len(PRICE_HISTORY_TIER.columns) == len(FEATURE_COLUMNS) + 10
+    assert len(PRICE_HISTORY_TIER.columns) == len(STORED_COLUMNS) + 10
     assert PRICE_HISTORY_TIER in FEATURE_TIER_REGISTRY
 
 

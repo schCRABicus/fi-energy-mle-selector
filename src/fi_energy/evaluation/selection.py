@@ -28,8 +28,9 @@ from fi_energy.contracts.costs.uncertainty import estimate_error_autocorrelation
 from fi_energy.contracts.costs.vat import add_fi_vat
 from fi_energy.datasets.alignment import TIMESTAMP_COLUMN
 from fi_energy.evaluation.scenarios import shift_to_delivery
-from fi_energy.features.schema import TARGET_COLUMN
-from fi_energy.features.tier import FeatureTier, complete_cases
+from fi_energy.features.dataset import complete_cases
+from fi_energy.features.models import FeatureTier
+from fi_energy.features.specs import TARGET_COLUMN
 from fi_energy.training.mlp.config import MLPConfig
 from fi_energy.training.mlp.heteroscedastic.model import HeteroscedasticModel
 from fi_energy.training.mlp.tensors import target_vector

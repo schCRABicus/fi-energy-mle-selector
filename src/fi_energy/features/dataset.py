@@ -10,24 +10,29 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fi_energy.datasets.alignment import TIMESTAMP_COLUMN
-from fi_energy.features.build import build_feature_table
-from fi_energy.features.catalog import DEFAULT_CATALOG, FeatureCatalog
-from fi_energy.features.schema import (
-    DERIVED_FEATURE_COLUMNS,
-    FEATURE_COLUMNS,
-    RAW_FEATURE_COLUMNS,
+from fi_energy.features.catalog import (
+    DEFAULT_CATALOG,
+    FeatureCatalog,
+    build_features,
+)
+from fi_energy.features.specs import (
+    DERIVED_COLUMNS,
+    SOURCE_COLUMNS,
     SOURCE_TARGET_COLUMN,
+    STORED_COLUMNS,
     TARGET_COLUMN,
 )
 
 __all__ = [
-    "DERIVED_FEATURE_COLUMNS",
-    "FEATURE_COLUMNS",
-    "RAW_FEATURE_COLUMNS",
+    "DERIVED_COLUMNS",
+    "SOURCE_COLUMNS",
     "SOURCE_TARGET_COLUMN",
+    "STORED_COLUMNS",
     "TARGET_COLUMN",
     "DatasetBuild",
     "build_training_dataset",
+    "complete_cases",
+    "feature_statistics",
 ]
 
 _FLOAT32 = pa.float32()
@@ -67,28 +72,20 @@ def build_training_dataset(
         RuntimeError: If the assembled table violates the dataset contract.
     """
     _require_source_columns(source)
-    features = build_feature_table(source, catalog)
-    feature_columns = RAW_FEATURE_COLUMNS + tuple(catalog.feature_names)
-
-    missing = [
-        name for name in RAW_FEATURE_COLUMNS if name not in source.column_names
-    ]
-    if missing:
-        raise ValueError(
-            "Source is missing raw feature column(s): " + ", ".join(missing)
-        )
+    features = build_features(catalog, source)
+    feature_columns = SOURCE_COLUMNS + tuple(catalog.feature_names)
     _require_target_is_not_a_feature(catalog)
 
     target = _next_hour_target(source[SOURCE_TARGET_COLUMN])
     arrays = [
         source[TIMESTAMP_COLUMN],
-        *(source[name] for name in RAW_FEATURE_COLUMNS),
+        *(source[name] for name in SOURCE_COLUMNS),
         *(features[name] for name in catalog.feature_names),
         target,
     ]
     names = [
         TIMESTAMP_COLUMN,
-        *RAW_FEATURE_COLUMNS,
+        *SOURCE_COLUMNS,
         *catalog.feature_names,
         TARGET_COLUMN,
     ]
@@ -139,13 +136,33 @@ def feature_statistics(build: DatasetBuild) -> dict[str, dict[str, Any]]:
     }
 
 
+def complete_cases(
+    table: pa.Table,
+    columns: tuple[str, ...],
+) -> pa.Table:
+    """Returns rows where every named column is non-null and finite."""
+    missing = [name for name in columns if name not in table.column_names]
+    if missing:
+        raise ValueError(
+            "Table is missing column(s): " + ", ".join(missing)
+        )
+    mask = pa.array([True] * table.num_rows, type=pa.bool_())
+    for name in columns:
+        column = table[name]
+        valid = pc.is_valid(column)
+        if pa.types.is_floating(column.type):
+            valid = pc.and_(valid, pc.is_finite(column))
+        mask = pc.and_(mask, valid)
+    return table.filter(mask)
+
+
 def _require_source_columns(source: pa.Table) -> None:
     if not isinstance(source, pa.Table):
         raise TypeError(
             f"Expected source to be a pyarrow Table, got "
             f"{type(source).__name__}."
         )
-    required = {TIMESTAMP_COLUMN, SOURCE_TARGET_COLUMN, *RAW_FEATURE_COLUMNS}
+    required = {TIMESTAMP_COLUMN, SOURCE_TARGET_COLUMN, *SOURCE_COLUMNS}
     missing = sorted(required - set(source.column_names))
     if missing:
         raise ValueError(
@@ -245,8 +262,8 @@ def _prefix_matches_full(
     cut = max(100, source.num_rows // 2)
     if cut >= source.num_rows:
         return True
-    full = build_feature_table(source, catalog)
-    prefix = build_feature_table(source.slice(0, cut), catalog)
+    full = build_features(catalog, source)
+    prefix = build_features(catalog, source.slice(0, cut))
     return all(
         full[name].slice(0, cut).to_pylist() == prefix[name].to_pylist()
         for name in catalog.feature_names

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from fi_energy.features.schema import FEATURE_SPECS
-from fi_energy.features.tier import FeatureTier
+from fi_energy.features.models import FeatureTier
+from fi_energy.features.specs import STORED_SPECS
 
 __all__ = ["DOMAIN_SPECS", "DOMAIN_TIER"]
 
-DOMAIN_SPECS = FEATURE_SPECS
+DOMAIN_SPECS = STORED_SPECS
 """The 24 raw and derived specs stored in the training dataset."""
 
 DOMAIN_TIER = FeatureTier(

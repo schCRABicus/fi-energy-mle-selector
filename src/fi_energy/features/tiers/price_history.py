@@ -12,11 +12,10 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fi_energy.datasets.alignment import TIMESTAMP_COLUMN
-from fi_energy.features.schema import FEATURE_SPECS, SOURCE_TARGET_COLUMN
-from fi_energy.features.spec import FeatureSpec
-from fi_energy.features.tier import (
+from fi_energy.features.models import FeatureSpec, FeatureTier
+from fi_energy.features.specs import STORED_SPECS, SOURCE_TARGET_COLUMN
+from fi_energy.features.tiers._support import (
     FLOAT32,
-    FeatureTier,
     lag_by_timestamp,
     require_columns,
 )
@@ -50,7 +49,6 @@ def price_history_specs() -> tuple[FeatureSpec, ...]:
     lags = tuple(
         FeatureSpec(
             name=f"{_PRICE_PREFIX}_lag_{hours}h",
-            inputs=(SOURCE_TARGET_COLUMN,),
             description=(
                 f"Spot price observed {_hours_label(hours)} before the "
                 "issue time."
@@ -60,15 +58,11 @@ def price_history_specs() -> tuple[FeatureSpec, ...]:
     )
     change = FeatureSpec(
         name=_PRICE_CHANGE,
-        inputs=(f"{_PRICE_PREFIX}_lag_0h", f"{_PRICE_PREFIX}_lag_1h"),
         description="Change in spot price over the last hour.",
     )
     moments = tuple(
         FeatureSpec(
             name=f"{_PRICE_PREFIX}_{statistic}_{window}h",
-            inputs=tuple(
-                f"{_PRICE_PREFIX}_lag_{hours}h" for hours in range(window)
-            ),
             description=(
                 f"Trailing {_hours_label(window)} spot-price "
                 f"{'mean' if statistic == 'mean' else 'population standard deviation'}."
@@ -185,7 +179,7 @@ def _append_if_missing(
 
 
 _GENERATED_SPECS = price_history_specs()
-PRICE_HISTORY_SPECS = FEATURE_SPECS + _GENERATED_SPECS
+PRICE_HISTORY_SPECS = STORED_SPECS + _GENERATED_SPECS
 """The 24 domain specs plus the price-history tier's generated specs."""
 
 

@@ -20,7 +20,7 @@ import pyarrow as pa
 import torch
 from torch import nn
 
-from fi_energy.features.dataset import FEATURE_COLUMNS, TARGET_COLUMN
+from fi_energy.features.dataset import STORED_COLUMNS, TARGET_COLUMN
 from fi_energy.training.mlp._determinism import deterministic_training
 from fi_energy.training.mlp._validation import require_table
 from fi_energy.training.mlp.config import MLPConfig
@@ -202,7 +202,7 @@ class MLPEstimator:
         validation_table: pa.Table,
         *,
         config: MLPConfig | None = None,
-        feature_columns: tuple[str, ...] | list[str] = FEATURE_COLUMNS,
+        feature_columns: tuple[str, ...] | list[str] = STORED_COLUMNS,
         target_column: str = TARGET_COLUMN,
     ) -> Self:
         """

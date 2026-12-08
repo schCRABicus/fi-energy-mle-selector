@@ -8,20 +8,24 @@ import pytest
 from fi_energy.features import (
     DEFAULT_CATALOG,
     FeatureCatalog,
-    InteractionFeatureGroup,
-    build_feature_table,
+    build_features,
+    compute_features,
     describe_features,
 )
-from fi_energy.features.groups.interactions import (
-    INTERACTIONS_GROUP,
+from fi_energy.features.computations._support import (
+    HEATING_DEGREE_HOURS,
+    WIND_PENETRATION_RATIO,
     WIND_TEMP_INTERACTION,
 )
-from fi_energy.features.groups.thermal_demand import HEATING_DEGREE_HOURS
-from fi_energy.features.groups.wind_ratios import WIND_PENETRATION_RATIO
+from fi_energy.features.specs import (
+    HEATING_DEGREE_HOURS_SPEC,
+    WIND_PENETRATION_RATIO_SPEC,
+    WIND_TEMP_INTERACTION_SPEC,
+)
 
 START = datetime(2024, 1, 1, tzinfo=UTC)
 UTC_TIMESTAMP = pa.timestamp("us", tz="UTC")
-GROUP = InteractionFeatureGroup()
+INTERACTION_ONLY_CATALOG = FeatureCatalog((WIND_TEMP_INTERACTION_SPEC,))
 
 
 def make_table(
@@ -68,8 +72,9 @@ def make_source(rows: int = 80) -> pa.Table:
 
 
 def test_compute_multiplies_wind_share_by_heating_degree_hours():
-    result = GROUP.compute(
-        make_table([0.25, 0.0, 0.5], [7.0, 12.0, 0.0])
+    result = compute_features(
+        INTERACTION_ONLY_CATALOG,
+        make_table([0.25, 0.0, 0.5], [7.0, 12.0, 0.0]),
     )
 
     assert result.column_names == [
@@ -85,8 +90,9 @@ def test_compute_multiplies_wind_share_by_heating_degree_hours():
 
 
 def test_compute_propagates_nulls_from_either_input():
-    result = GROUP.compute(
-        make_table([None, 0.5, 0.5], [10.0, None, 10.0])
+    result = compute_features(
+        INTERACTION_ONLY_CATALOG,
+        make_table([None, 0.5, 0.5], [10.0, None, 10.0]),
     )
 
     assert result[WIND_TEMP_INTERACTION].to_pylist() == [None, None, 5.0]
@@ -95,7 +101,7 @@ def test_compute_propagates_nulls_from_either_input():
 def test_compute_preserves_source_columns_and_metadata():
     table = make_table([0.25], [7.0]).replace_schema_metadata({b"k": b"v"})
 
-    result = GROUP.compute(table)
+    result = compute_features(INTERACTION_ONLY_CATALOG, table)
 
     assert result.column_names[:3] == table.column_names
     assert result.schema.metadata == {b"k": b"v"}
@@ -105,7 +111,7 @@ def test_compute_rejects_missing_input():
     table = pa.table({"timestamp_utc": [START], WIND_PENETRATION_RATIO: [0.2]})
 
     with pytest.raises(ValueError, match="missing required column"):
-        GROUP.compute(table)
+        compute_features(INTERACTION_ONLY_CATALOG, table)
 
 
 def test_compute_rejects_non_numeric_input():
@@ -116,12 +122,12 @@ def test_compute_rejects_non_numeric_input():
     })
 
     with pytest.raises(ValueError, match="must be numeric"):
-        GROUP.compute(table)
+        compute_features(INTERACTION_ONLY_CATALOG, table)
 
 
 def test_compute_rejects_non_table():
     with pytest.raises(TypeError, match="pyarrow Table"):
-        GROUP.compute({})  # type: ignore[arg-type]
+        compute_features(INTERACTION_ONLY_CATALOG, {})  # type: ignore[arg-type]
 
 
 def test_compute_rejects_an_existing_feature_column():
@@ -131,38 +137,30 @@ def test_compute_rejects_an_existing_feature_column():
     )
 
     with pytest.raises(ValueError, match="already has feature column"):
-        GROUP.compute(table)
+        compute_features(INTERACTION_ONLY_CATALOG, table)
 
 
 def test_compute_handles_an_empty_table():
-    result = GROUP.compute(make_table([], []))
+    result = compute_features(INTERACTION_ONLY_CATALOG, make_table([], []))
 
     assert result.num_rows == 0
     assert result.schema.field(WIND_TEMP_INTERACTION).type == pa.float32()
 
 
-def test_catalog_requires_the_producers_before_the_interaction():
+def test_catalog_requires_the_inputs_before_the_interaction():
     with pytest.raises(ValueError, match="before it is produced"):
         FeatureCatalog((
-            InteractionFeatureGroup(),
-            *(
-                group
-                for group in DEFAULT_CATALOG.groups
-                if group.name != INTERACTIONS_GROUP
-            ),
+            WIND_TEMP_INTERACTION_SPEC,
+            WIND_PENETRATION_RATIO_SPEC,
+            HEATING_DEGREE_HOURS_SPEC,
         ))
-
-
-def test_subset_cannot_drop_the_interaction_inputs():
-    with pytest.raises(ValueError, match="before it is produced"):
-        DEFAULT_CATALOG.subset(INTERACTIONS_GROUP)
 
 
 def test_default_catalog_builds_the_interaction_from_earlier_features():
     source = make_source()
 
-    result = build_feature_table(source)
-    description = describe_features(source, result)
+    result = build_features(DEFAULT_CATALOG, source)
+    description = describe_features(DEFAULT_CATALOG, source, result)
 
     assert WIND_TEMP_INTERACTION in result.column_names
     assert result.num_rows == source.num_rows
@@ -180,9 +178,7 @@ def test_default_catalog_builds_the_interaction_from_earlier_features():
         for entry in description["features"]
         if entry["name"] == WIND_TEMP_INTERACTION
     )
-    assert entry["group"] == INTERACTIONS_GROUP
     assert entry["inputs"] == (
         WIND_PENETRATION_RATIO,
         HEATING_DEGREE_HOURS,
     )
-    assert INTERACTIONS_GROUP in description["groups"]

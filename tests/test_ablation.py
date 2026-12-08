@@ -10,9 +10,9 @@ import pytest
 from fi_energy.features import (
     BASIC_FEATURE_COLUMNS,
     EXPANDED_LAG_HOURS,
-    FEATURE_COLUMNS,
+    STORED_COLUMNS,
     FEATURE_TIERS,
-    RAW_FEATURE_COLUMNS,
+    SOURCE_COLUMNS,
     TARGET_COLUMN,
     augment_with_expanded_features,
     complete_cases,
@@ -33,7 +33,7 @@ def _source(hours: list[int]) -> pa.Table:
     columns: dict[str, pa.Array] = {
         "timestamp_utc": _timestamps(hours),
     }
-    for index, name in enumerate(RAW_FEATURE_COLUMNS):
+    for index, name in enumerate(SOURCE_COLUMNS):
         columns[name] = pa.array(
             [index * 100.0 + hour for hour in hours],
             type=pa.float32(),
@@ -45,7 +45,7 @@ def _dataset(hours: list[int]) -> pa.Table:
     columns: dict[str, pa.Array] = {
         "timestamp_utc": _timestamps(hours),
     }
-    for index, name in enumerate(FEATURE_COLUMNS):
+    for index, name in enumerate(STORED_COLUMNS):
         columns[name] = pa.array(
             [index + hour / 10.0 for hour in hours],
             type=pa.float32(),
@@ -119,7 +119,7 @@ def test_lag_ignores_future_source_rows():
             "timestamp_utc": _timestamps([4]),
             **{
                 name: pa.array([999_999.0], type=pa.float32())
-                for name in RAW_FEATURE_COLUMNS
+                for name in SOURCE_COLUMNS
             },
         }
     )

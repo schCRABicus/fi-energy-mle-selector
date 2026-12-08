@@ -25,15 +25,16 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fi_energy.datasets.alignment import TIMESTAMP_COLUMN
-from fi_energy.features.groups.calendar import (
+from fi_energy.features.catalog import FeatureCatalog, compute_features
+from fi_energy.features.computations._support import (
     COS_HOUR,
     COS_MONTH,
     IS_FI_PUBLIC_HOLIDAY,
     IS_WEEKEND,
     SIN_HOUR,
     SIN_MONTH,
-    CalendarFeatureGroup,
 )
+from fi_energy.features.specs import CALENDAR_SPECS
 
 __all__ = [
     "CALENDAR_FEATURE_COLUMNS",
@@ -58,6 +59,7 @@ CALENDAR_FEATURE_COLUMNS: tuple[str, ...] = (
 
 _TIMESTAMP_TYPE = pa.timestamp("us", tz="UTC")
 _LOCAL = ZoneInfo(LOCAL_TIMEZONE)
+_CALENDAR_CATALOG = FeatureCatalog(CALENDAR_SPECS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,8 +234,9 @@ def recompute_calendar_features(
     calendar columns present in ``feature_columns`` are replaced.
     """
     _require_columns(table, (TIMESTAMP_COLUMN, *feature_columns))
-    recomputed = CalendarFeatureGroup().compute(
-        pa.table({TIMESTAMP_COLUMN: table[TIMESTAMP_COLUMN]})
+    recomputed = compute_features(
+        _CALENDAR_CATALOG,
+        pa.table({TIMESTAMP_COLUMN: table[TIMESTAMP_COLUMN]}),
     )
     result = table
     for name in CALENDAR_FEATURE_COLUMNS:

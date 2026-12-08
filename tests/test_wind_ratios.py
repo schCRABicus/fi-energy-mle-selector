@@ -8,20 +8,29 @@ import pyarrow as pa
 import pytest
 
 from fi_energy.features import (
-    DEFAULT_CATALOG,
     FeatureCatalog,
-    WindRatiosFeatureGroup,
-    build_feature_table,
+    build_features,
+    compute_features,
     describe_features,
 )
-from fi_energy.features.spec import FeatureSpec
-from fi_energy.features.groups.wind_ratios import WIND_RATIOS_GROUP
+from fi_energy.features.computations._support import (
+    WIND_CAPACITY_FACTOR,
+    WIND_PENETRATION_RATIO,
+    safe_ratio,
+)
+from fi_energy.features.diagnostics import wind_ratio_diagnostics
+from fi_energy.features.specs import (
+    WIND_CAPACITY_FACTOR_SPEC,
+    WIND_PENETRATION_RATIO_SPEC,
+)
 
 START = datetime(2024, 1, 1, tzinfo=UTC)
 UTC_TIMESTAMP = pa.timestamp("us", tz="UTC")
-FEATURE_COLUMNS = ["wind_penetration_ratio", "wind_capacity_factor"]
-GROUP = WindRatiosFeatureGroup()
-WIND_ONLY_CATALOG = FeatureCatalog((GROUP,))
+FEATURE_COLUMNS = [WIND_PENETRATION_RATIO, WIND_CAPACITY_FACTOR]
+WIND_ONLY_CATALOG = FeatureCatalog((
+    WIND_PENETRATION_RATIO_SPEC,
+    WIND_CAPACITY_FACTOR_SPEC,
+))
 
 
 def make_table(
@@ -53,13 +62,13 @@ def make_table(
 def test_compute_appends_ratios_in_declaration_order():
     table = make_table([2500.0], [10000.0], [8000.0])
 
-    result = GROUP.compute(table)
+    result = compute_features(WIND_ONLY_CATALOG, table)
 
     assert result.column_names == [*table.column_names, *FEATURE_COLUMNS]
-    assert result["wind_penetration_ratio"].to_pylist() == [
+    assert result[WIND_PENETRATION_RATIO].to_pylist() == [
         pytest.approx(0.25)
     ]
-    assert result["wind_capacity_factor"].to_pylist() == [
+    assert result[WIND_CAPACITY_FACTOR].to_pylist() == [
         pytest.approx(0.3125)
     ]
 
@@ -70,7 +79,7 @@ def test_compute_preserves_source_columns_and_metadata():
     })
     original_columns = table.column_names
 
-    result = GROUP.compute(table)
+    result = compute_features(WIND_ONLY_CATALOG, table)
 
     assert result.column_names[: len(original_columns)] == original_columns
     assert result["timestamp_utc"].to_pylist() == table["timestamp_utc"].to_pylist()
@@ -87,14 +96,14 @@ def test_compute_propagates_nulls_per_input():
         [8000.0, 8000.0, None],
     )
 
-    result = GROUP.compute(table)
+    result = compute_features(WIND_ONLY_CATALOG, table)
 
-    assert result["wind_penetration_ratio"].to_pylist() == [
+    assert result[WIND_PENETRATION_RATIO].to_pylist() == [
         None,
         None,
         pytest.approx(0.1),
     ]
-    assert result["wind_capacity_factor"].to_pylist() == [
+    assert result[WIND_CAPACITY_FACTOR].to_pylist() == [
         None,
         pytest.approx(0.125),
         None,
@@ -104,10 +113,10 @@ def test_compute_propagates_nulls_per_input():
 def test_compute_nulls_zero_denominators():
     table = make_table([100.0, 100.0], [0.0, 10000.0], [0.0, 8000.0])
 
-    result = GROUP.compute(table)
+    result = compute_features(WIND_ONLY_CATALOG, table)
 
-    penetration = result["wind_penetration_ratio"].to_pylist()
-    capacity_factor = result["wind_capacity_factor"].to_pylist()
+    penetration = result[WIND_PENETRATION_RATIO].to_pylist()
+    capacity_factor = result[WIND_CAPACITY_FACTOR].to_pylist()
     assert penetration[0] is None
     assert capacity_factor[0] is None
     assert penetration[1] == pytest.approx(0.01)
@@ -125,22 +134,22 @@ def test_compute_clips_negative_wind_to_zero():
         [8000.0, 8000.0, 8000.0],
     )
 
-    result = GROUP.compute(table)
+    result = compute_features(WIND_ONLY_CATALOG, table)
 
-    assert result["wind_penetration_ratio"].to_pylist()[:2] == [0.0, 0.0]
-    assert result["wind_capacity_factor"].to_pylist()[:2] == [0.0, 0.0]
-    assert result["wind_penetration_ratio"].to_pylist()[2] == pytest.approx(1.5)
-    assert result["wind_capacity_factor"].to_pylist()[2] == pytest.approx(1.875)
+    assert result[WIND_PENETRATION_RATIO].to_pylist()[:2] == [0.0, 0.0]
+    assert result[WIND_CAPACITY_FACTOR].to_pylist()[:2] == [0.0, 0.0]
+    assert result[WIND_PENETRATION_RATIO].to_pylist()[2] == pytest.approx(1.5)
+    assert result[WIND_CAPACITY_FACTOR].to_pylist()[2] == pytest.approx(1.875)
     assert result["wind_mw"].to_pylist()[0] == pytest.approx(-32.4)
 
 
 def test_compute_keeps_null_wind_while_clipping_neighbours():
     table = make_table([None, -5.0], [10000.0, 10000.0], [8000.0, 8000.0])
 
-    result = GROUP.compute(table)
+    result = compute_features(WIND_ONLY_CATALOG, table)
 
-    assert result["wind_penetration_ratio"].to_pylist() == [None, 0.0]
-    assert result["wind_capacity_factor"].to_pylist() == [None, 0.0]
+    assert result[WIND_PENETRATION_RATIO].to_pylist() == [None, 0.0]
+    assert result[WIND_CAPACITY_FACTOR].to_pylist() == [None, 0.0]
 
 
 def test_compute_rejects_missing_input():
@@ -151,7 +160,7 @@ def test_compute_rejects_missing_input():
     })
 
     with pytest.raises(ValueError, match="missing required column"):
-        GROUP.compute(table)
+        compute_features(WIND_ONLY_CATALOG, table)
 
 
 def test_compute_rejects_non_numeric_input():
@@ -163,92 +172,78 @@ def test_compute_rejects_non_numeric_input():
     })
 
     with pytest.raises(ValueError, match="must be numeric"):
-        GROUP.compute(table)
+        compute_features(WIND_ONLY_CATALOG, table)
 
 
 def test_compute_rejects_non_table():
     with pytest.raises(TypeError, match="pyarrow Table"):
-        GROUP.compute({})  # type: ignore[arg-type]
+        compute_features(WIND_ONLY_CATALOG, {})  # type: ignore[arg-type]
 
 
 def test_compute_rejects_existing_feature_columns():
     table = make_table([1.0], [2.0], [3.0]).append_column(
-        "wind_penetration_ratio",
+        WIND_PENETRATION_RATIO,
         pa.array([0.5], type=pa.float32()),
     )
 
     with pytest.raises(ValueError, match="already has feature column"):
-        GROUP.compute(table)
+        compute_features(WIND_ONLY_CATALOG, table)
 
 
 def test_compute_handles_an_empty_table():
     table = make_table([], [], [])
 
-    result = GROUP.compute(table)
+    result = compute_features(WIND_ONLY_CATALOG, table)
 
     assert result.num_rows == 0
-    assert result.schema.field("wind_penetration_ratio").type == pa.float32()
-    assert result.schema.field("wind_capacity_factor").type == pa.float32()
-    assert result["wind_penetration_ratio"].to_pylist() == []
+    assert result.schema.field(WIND_PENETRATION_RATIO).type == pa.float32()
+    assert result.schema.field(WIND_CAPACITY_FACTOR).type == pa.float32()
+    assert result[WIND_PENETRATION_RATIO].to_pylist() == []
 
 
-def test_registry_metadata():
-    assert isinstance(DEFAULT_CATALOG.groups[0], WindRatiosFeatureGroup)
-    assert DEFAULT_CATALOG.groups[0].name == WIND_RATIOS_GROUP == "wind_ratios"
-    assert DEFAULT_CATALOG.specs[:2] == WindRatiosFeatureGroup.specs
-    assert [spec.name for spec in WindRatiosFeatureGroup.specs] == FEATURE_COLUMNS
-    assert all(
-        isinstance(spec, FeatureSpec) for spec in WindRatiosFeatureGroup.specs
-    )
-    assert GROUP.feature_names == tuple(FEATURE_COLUMNS)
-    assert GROUP.inputs == (
-        "wind_mw",
-        "consumption_mw",
-        "wind_capacity_mw",
-    )
-    assert WindRatiosFeatureGroup.specs[0].inputs == (
+def test_specs_declare_the_wind_ratio_inputs_and_descriptions():
+    assert [spec.name for spec in WIND_ONLY_CATALOG.specs] == FEATURE_COLUMNS
+    assert WIND_PENETRATION_RATIO_SPEC.inputs == (
         "wind_mw",
         "consumption_mw",
     )
-    assert WindRatiosFeatureGroup.specs[1].inputs == (
+    assert WIND_CAPACITY_FACTOR_SPEC.inputs == (
         "wind_mw",
         "wind_capacity_mw",
     )
-    assert all(
-        spec.description.strip() for spec in WindRatiosFeatureGroup.specs
-    )
+    assert all(spec.description.strip() for spec in WIND_ONLY_CATALOG.specs)
 
 
-def test_build_feature_table_selects_timestamp_and_features():
+def test_build_features_selects_timestamp_and_features():
     table = make_table(
         [2500.0, None],
         [10000.0, 10000.0],
         [8000.0, 8000.0],
     )
 
-    result = build_feature_table(table, catalog=WIND_ONLY_CATALOG)
+    result = build_features(WIND_ONLY_CATALOG, table)
 
     assert result.column_names == ["timestamp_utc", *FEATURE_COLUMNS]
     assert result.num_rows == table.num_rows
     assert result["timestamp_utc"].to_pylist() == table["timestamp_utc"].to_pylist()
 
 
-def test_build_feature_table_preserves_source_metadata():
+def test_build_features_preserves_source_metadata():
     table = make_table([2500.0], [10000.0], [8000.0]).replace_schema_metadata({
         b"k": b"v"
     })
 
-    result = build_feature_table(table, catalog=WIND_ONLY_CATALOG)
+    result = build_features(WIND_ONLY_CATALOG, table)
 
     assert result.schema.metadata == {b"k": b"v"}
 
 
-def test_build_feature_table_rejects_empty_source():
+def test_build_features_rejects_empty_source():
     with pytest.raises(ValueError, match="no rows"):
-        build_feature_table(make_table([], [], []), catalog=WIND_ONLY_CATALOG)
+        build_features(WIND_ONLY_CATALOG, make_table([], [], []))
 
 
-def test_build_feature_table_rejects_missing_timestamp():
+def test_build_features_rejects_missing_timestamp():
     table = pa.table({
         "wind_mw": [1.0],
         "consumption_mw": [2.0],
@@ -256,10 +251,10 @@ def test_build_feature_table_rejects_missing_timestamp():
     })
 
     with pytest.raises(ValueError, match="no 'timestamp_utc'"):
-        build_feature_table(table, catalog=WIND_ONLY_CATALOG)
+        build_features(WIND_ONLY_CATALOG, table)
 
 
-def test_build_feature_table_rejects_non_utc_timestamp_type():
+def test_build_features_rejects_non_utc_timestamp_type():
     table = make_table([1.0], [2.0], [3.0]).set_column(
         0,
         "timestamp_utc",
@@ -267,10 +262,10 @@ def test_build_feature_table_rejects_non_utc_timestamp_type():
     )
 
     with pytest.raises(ValueError, match="must be"):
-        build_feature_table(table, catalog=WIND_ONLY_CATALOG)
+        build_features(WIND_ONLY_CATALOG, table)
 
 
-def test_build_feature_table_rejects_null_timestamps():
+def test_build_features_rejects_null_timestamps():
     table = make_table([1.0], [2.0], [3.0]).set_column(
         0,
         "timestamp_utc",
@@ -278,10 +273,10 @@ def test_build_feature_table_rejects_null_timestamps():
     )
 
     with pytest.raises(ValueError, match="null values"):
-        build_feature_table(table, catalog=WIND_ONLY_CATALOG)
+        build_features(WIND_ONLY_CATALOG, table)
 
 
-def test_build_feature_table_rejects_duplicate_timestamps():
+def test_build_features_rejects_duplicate_timestamps():
     table = make_table(
         [1.0, 2.0],
         [3.0, 4.0],
@@ -290,10 +285,10 @@ def test_build_feature_table_rejects_duplicate_timestamps():
     )
 
     with pytest.raises(ValueError, match="duplicate timestamp"):
-        build_feature_table(table, catalog=WIND_ONLY_CATALOG)
+        build_features(WIND_ONLY_CATALOG, table)
 
 
-def test_build_feature_table_rejects_off_grid_timestamps():
+def test_build_features_rejects_off_grid_timestamps():
     table = make_table(
         [1.0, 2.0, 3.0],
         [4.0, 5.0, 6.0],
@@ -306,32 +301,27 @@ def test_build_feature_table_rejects_off_grid_timestamps():
     )
 
     with pytest.raises(ValueError, match="hourly grid"):
-        build_feature_table(table, catalog=WIND_ONLY_CATALOG)
+        build_features(WIND_ONLY_CATALOG, table)
 
 
-def test_build_feature_table_rejects_non_table():
+def test_build_features_rejects_non_table():
     with pytest.raises(TypeError, match="pyarrow Table"):
-        build_feature_table({}, catalog=WIND_ONLY_CATALOG)  # type: ignore[arg-type]
+        build_features(WIND_ONLY_CATALOG, {})  # type: ignore[arg-type]
 
 
-def test_describe_features_reports_policy_and_statistics():
+def test_describe_reports_policy_and_statistics():
     table = make_table(
         [-5.0, 1000.0, 2000.0],
         [0.0, 10000.0, 10000.0],
         [8000.0, 0.0, 8000.0],
     )
-    features = build_feature_table(table, catalog=WIND_ONLY_CATALOG)
+    features = build_features(WIND_ONLY_CATALOG, table)
 
-    description = describe_features(table, features, catalog=WIND_ONLY_CATALOG)
+    description = describe_features(WIND_ONLY_CATALOG, table, features)
 
     assert description["rows"] == 3
-    assert description["groups"] == ["wind_ratios"]
     assert description["feature_columns"] == FEATURE_COLUMNS
     assert [entry["name"] for entry in description["features"]] == FEATURE_COLUMNS
-    assert [entry["group"] for entry in description["features"]] == [
-        "wind_ratios",
-        "wind_ratios",
-    ]
     assert [entry["inputs"] for entry in description["features"]] == [
         ("wind_mw", "consumption_mw"),
         ("wind_mw", "wind_capacity_mw"),
@@ -340,34 +330,34 @@ def test_describe_features_reports_policy_and_statistics():
     assert wind_diagnostics["negative_wind_count"] == 1
     assert wind_diagnostics["negative_wind_min_mw"] == pytest.approx(-5.0)
     assert wind_diagnostics["zero_denominators"] == {
-        "wind_penetration_ratio": 1,
-        "wind_capacity_factor": 1,
+        WIND_PENETRATION_RATIO: 1,
+        WIND_CAPACITY_FACTOR: 1,
     }
     assert description["null_values"] == {
-        "wind_penetration_ratio": 1,
-        "wind_capacity_factor": 1,
+        WIND_PENETRATION_RATIO: 1,
+        WIND_CAPACITY_FACTOR: 1,
     }
     assert description["input_null_counts"] == {
         "wind_mw": 0,
         "consumption_mw": 0,
         "wind_capacity_mw": 0,
     }
-    assert description["statistics"]["wind_penetration_ratio"]["min"] == (
+    assert description["statistics"][WIND_PENETRATION_RATIO]["min"] == (
         pytest.approx(0.1)
     )
-    assert description["statistics"]["wind_penetration_ratio"]["max"] == (
+    assert description["statistics"][WIND_PENETRATION_RATIO]["max"] == (
         pytest.approx(0.2)
     )
-    assert description["statistics"]["wind_penetration_ratio"]["mean"] == (
+    assert description["statistics"][WIND_PENETRATION_RATIO]["mean"] == (
         pytest.approx(0.15)
     )
-    assert description["statistics"]["wind_capacity_factor"]["min"] == (
+    assert description["statistics"][WIND_CAPACITY_FACTOR]["min"] == (
         pytest.approx(0.0)
     )
-    assert description["statistics"]["wind_capacity_factor"]["max"] == (
+    assert description["statistics"][WIND_CAPACITY_FACTOR]["max"] == (
         pytest.approx(0.25)
     )
-    assert description["statistics"]["wind_capacity_factor"]["mean"] == (
+    assert description["statistics"][WIND_CAPACITY_FACTOR]["mean"] == (
         pytest.approx(0.125)
     )
     json.dumps(description)
@@ -380,11 +370,82 @@ def test_wind_ratios_diagnostics_summarises_the_raw_inputs():
         [0.0, 0.0, 8000.0],
     )
 
-    diagnostics = GROUP.diagnostics(table)
+    diagnostics = wind_ratio_diagnostics(table)
 
     assert diagnostics["negative_wind_count"] == 2
     assert diagnostics["negative_wind_min_mw"] == pytest.approx(-32.4)
     assert diagnostics["zero_denominators"] == {
-        "wind_penetration_ratio": 1,
-        "wind_capacity_factor": 2,
+        WIND_PENETRATION_RATIO: 1,
+        WIND_CAPACITY_FACTOR: 2,
     }
+
+
+FLOAT32 = pa.float32()
+
+
+def float32(values: list[float | None]) -> pa.Array:
+    return pa.array(values, type=FLOAT32)
+
+
+def test_safe_ratio_computes_float32_quotients():
+    result = safe_ratio(
+        float32([1.0, 3.0, None]),
+        float32([2.0, 4.0, 2.0]),
+    )
+
+    assert result.type.equals(FLOAT32)
+    assert result.to_pylist() == [0.5, 0.75, None]
+
+
+def test_safe_ratio_promotes_integer_inputs():
+    result = safe_ratio(
+        pa.array([1, 3], type=pa.int64()),
+        pa.array([2, 2], type=pa.int64()),
+    )
+
+    assert result.type.equals(FLOAT32)
+    assert result.to_pylist() == [0.5, 1.5]
+
+
+@pytest.mark.parametrize("denominator", [0.0, -0.0])
+def test_safe_ratio_turns_zero_denominators_into_null(denominator):
+    result = safe_ratio(
+        float32([1.0, 2.0]),
+        float32([denominator, 4.0]),
+    )
+
+    values = result.to_pylist()
+    assert values[0] is None
+    assert values[1] == 0.5
+    assert all(value is None or not math.isinf(value) for value in values)
+
+
+def test_safe_ratio_propagates_null_denominators():
+    result = safe_ratio(float32([1.0]), float32([None]))
+
+    assert result.to_pylist() == [None]
+
+
+def test_safe_ratio_accepts_chunked_arrays():
+    numerator = pa.chunked_array([[1.0, 2.0], [3.0]], type=FLOAT32)
+    denominator = pa.chunked_array([[2.0], [2.0, 4.0]], type=FLOAT32)
+
+    result = safe_ratio(numerator, denominator)
+
+    assert isinstance(result, pa.ChunkedArray)
+    assert result.to_pylist() == [0.5, 1.0, 0.75]
+
+
+def test_safe_ratio_rejects_length_mismatch():
+    with pytest.raises(ValueError, match="same length"):
+        safe_ratio(float32([1.0]), float32([1.0, 2.0]))
+
+
+def test_safe_ratio_rejects_non_numeric_inputs():
+    with pytest.raises(ValueError, match="must be numeric"):
+        safe_ratio(pa.array(["1"]), float32([2.0]))
+
+
+def test_safe_ratio_rejects_non_arrow_inputs():
+    with pytest.raises(TypeError, match="pyarrow"):
+        safe_ratio([1.0], [2.0])  # type: ignore[arg-type]

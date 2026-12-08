@@ -11,12 +11,14 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from fi_energy.datasets.alignment import TIMESTAMP_COLUMN
-from fi_energy.features.schema import FEATURE_COLUMNS, FEATURE_SPECS
-from fi_energy.features.schema import RAW_FEATURE_COLUMNS
-from fi_energy.features.spec import FeatureSpec
-from fi_energy.features.tier import (
+from fi_energy.features.models import FeatureSpec, FeatureTier
+from fi_energy.features.specs import (
+    SOURCE_COLUMNS,
+    STORED_COLUMNS,
+    STORED_SPECS,
+)
+from fi_energy.features.tiers._support import (
     FLOAT32,
-    FeatureTier,
     lag_by_timestamp,
     require_columns,
 )
@@ -39,22 +41,20 @@ def expanded_specs() -> tuple[FeatureSpec, ...]:
     lags = tuple(
         FeatureSpec(
             name=f"{name}_lag_{hours}h",
-            inputs=(name,),
             description=(
                 f"{name} observed {hours} "
                 f"hour{'s' if hours != 1 else ''} before the issue time."
             ),
         )
-        for name in RAW_FEATURE_COLUMNS
+        for name in SOURCE_COLUMNS
         for hours in EXPANDED_LAG_HOURS
     )
     squares = tuple(
         FeatureSpec(
             name=f"{name}_squared",
-            inputs=(name,),
             description=f"{name} squared.",
         )
-        for name in FEATURE_COLUMNS
+        for name in STORED_COLUMNS
     )
     return lags + squares
 
@@ -65,7 +65,7 @@ def expanded_feature_names() -> tuple[str, ...]:
 
 
 _GENERATED_SPECS = expanded_specs()
-EXPANDED_SPECS = FEATURE_SPECS + _GENERATED_SPECS
+EXPANDED_SPECS = STORED_SPECS + _GENERATED_SPECS
 """The 24 domain specs plus the expanded tier's generated specs."""
 
 
@@ -94,13 +94,13 @@ def augment_with_expanded_features(
         raise TypeError(
             f"source must be a pyarrow Table, got {type(source).__name__}."
         )
-    require_columns(source, (TIMESTAMP_COLUMN, *RAW_FEATURE_COLUMNS))
-    require_columns(dataset, (TIMESTAMP_COLUMN, *FEATURE_COLUMNS))
+    require_columns(source, (TIMESTAMP_COLUMN, *SOURCE_COLUMNS))
+    require_columns(dataset, (TIMESTAMP_COLUMN, *STORED_COLUMNS))
     if source.num_rows == 0:
         raise ValueError("The lag source has no rows.")
 
     table = dataset
-    for name in RAW_FEATURE_COLUMNS:
+    for name in SOURCE_COLUMNS:
         for hours in EXPANDED_LAG_HOURS:
             table = table.append_column(
                 f"{name}_lag_{hours}h",
@@ -108,7 +108,7 @@ def augment_with_expanded_features(
                     lag_by_timestamp(source, dataset, name, hours), FLOAT32
                 ),
             )
-    for name in FEATURE_COLUMNS:
+    for name in STORED_COLUMNS:
         column = pc.cast(table[name], FLOAT32)
         table = table.append_column(
             f"{name}_squared",

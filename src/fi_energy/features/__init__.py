@@ -1,38 +1,37 @@
 """Feature engineering: derived model inputs from the aligned hourly dataset."""
 
-from fi_energy.features.build import build_feature_table, describe_features
-from fi_energy.features.catalog import DEFAULT_CATALOG, FeatureCatalog
+from fi_energy.features.catalog import (
+    DEFAULT_CATALOG,
+    FeatureCatalog,
+    build_features,
+    compute_features,
+    describe_features,
+)
+from fi_energy.features.computations._support import (
+    HEATING_BASE_TEMPERATURE_C,
+    HOLIDAY_COUNTRY,
+    LOCAL_TIMEZONE,
+)
 from fi_energy.features.dataset import (
     DatasetBuild,
     build_training_dataset,
+    complete_cases,
     feature_statistics,
 )
-from fi_energy.features.group import FeatureGroup
-from fi_energy.features.groups import (
-    DEFAULT_GROUPS,
-    CalendarFeatureGroup,
-    InteractionFeatureGroup,
-    ThermalDemandFeatureGroup,
-    WindRatiosFeatureGroup,
-)
-from fi_energy.features.ratios import safe_ratio
-from fi_energy.features.rolling import trailing_mean
-from fi_energy.features.schema import (
-    DERIVED_FEATURE_COLUMNS,
-    DERIVED_FEATURE_SPECS,
-    FEATURE_COLUMNS,
-    FEATURE_SPECS,
-    RAW_FEATURE_COLUMNS,
-    RAW_FEATURE_SPECS,
-    SOURCE_TARGET_COLUMN,
-    TARGET_COLUMN,
-    select_specs,
-)
-from fi_energy.features.spec import FeatureSpec
-from fi_energy.features.tier import (
+from fi_energy.features.models import (
+    FeatureComputation,
+    FeatureSpec,
     FeatureTier,
-    augment_for_tier,
-    complete_cases,
+)
+from fi_energy.features.specs import (
+    DERIVED_COLUMNS,
+    DERIVED_SPECS,
+    SOURCE_COLUMNS,
+    SOURCE_SPECS,
+    SOURCE_TARGET_COLUMN,
+    STORED_COLUMNS,
+    STORED_SPECS,
+    TARGET_COLUMN,
 )
 from fi_energy.features.tiers import (
     BASIC_FEATURE_COLUMNS,
@@ -49,6 +48,7 @@ from fi_energy.features.tiers import (
     PRICE_HISTORY_ROLLING_HOURS,
     PRICE_HISTORY_SPECS,
     PRICE_HISTORY_TIER,
+    augment_for_tier,
     augment_with_expanded_features,
     augment_with_price_history,
     expanded_feature_names,
@@ -62,48 +62,44 @@ __all__ = [
     "BASIC_SPECS",
     "BASIC_TIER",
     "DEFAULT_CATALOG",
-    "DEFAULT_GROUPS",
-    "DERIVED_FEATURE_COLUMNS",
-    "DERIVED_FEATURE_SPECS",
+    "DERIVED_COLUMNS",
+    "DERIVED_SPECS",
     "DOMAIN_SPECS",
     "DOMAIN_TIER",
     "EXPANDED_LAG_HOURS",
     "EXPANDED_SPECS",
     "EXPANDED_TIER",
-    "FEATURE_COLUMNS",
-    "FEATURE_SPECS",
     "FEATURE_TIER_REGISTRY",
     "FEATURE_TIERS",
+    "HEATING_BASE_TEMPERATURE_C",
+    "HOLIDAY_COUNTRY",
+    "LOCAL_TIMEZONE",
     "PRICE_HISTORY_LAG_HOURS",
     "PRICE_HISTORY_ROLLING_HOURS",
     "PRICE_HISTORY_SPECS",
     "PRICE_HISTORY_TIER",
-    "RAW_FEATURE_COLUMNS",
-    "RAW_FEATURE_SPECS",
+    "SOURCE_COLUMNS",
+    "SOURCE_SPECS",
     "SOURCE_TARGET_COLUMN",
+    "STORED_COLUMNS",
+    "STORED_SPECS",
     "TARGET_COLUMN",
-    "CalendarFeatureGroup",
     "DatasetBuild",
     "FeatureCatalog",
-    "FeatureGroup",
+    "FeatureComputation",
     "FeatureSpec",
     "FeatureTier",
-    "InteractionFeatureGroup",
-    "ThermalDemandFeatureGroup",
-    "WindRatiosFeatureGroup",
     "augment_for_tier",
     "augment_with_expanded_features",
     "augment_with_price_history",
-    "build_feature_table",
+    "build_features",
     "build_training_dataset",
     "complete_cases",
+    "compute_features",
     "describe_features",
     "expanded_feature_names",
     "expanded_specs",
     "feature_statistics",
     "price_history_feature_names",
     "price_history_specs",
-    "safe_ratio",
-    "select_specs",
-    "trailing_mean",
 ]

@@ -23,6 +23,7 @@ from fi_energy.features.tiers.price_history import (
     price_history_feature_names,
     price_history_specs,
 )
+from fi_energy.features.tiers._support import augment_for_tier
 
 __all__ = [
     "BASIC_FEATURE_COLUMNS",
@@ -39,6 +40,7 @@ __all__ = [
     "PRICE_HISTORY_ROLLING_HOURS",
     "PRICE_HISTORY_SPECS",
     "PRICE_HISTORY_TIER",
+    "augment_for_tier",
     "augment_with_expanded_features",
     "augment_with_price_history",
     "expanded_feature_names",

@@ -7,8 +7,8 @@ import pyarrow.compute as pc
 import pytest
 
 from fi_energy.features import (
-    FEATURE_COLUMNS,
-    RAW_FEATURE_COLUMNS,
+    STORED_COLUMNS,
+    SOURCE_COLUMNS,
     SOURCE_TARGET_COLUMN,
     TARGET_COLUMN,
     build_training_dataset,
@@ -50,12 +50,12 @@ def make_source(
         pa.array(timestamps, type=pa.timestamp("us", tz="UTC")),
         *(
             pa.array(values[name], type=pa.float32())
-            for name in (*RAW_FEATURE_COLUMNS, SOURCE_TARGET_COLUMN)
+            for name in (*SOURCE_COLUMNS, SOURCE_TARGET_COLUMN)
         ),
     ]
     names = [
         "timestamp_utc",
-        *RAW_FEATURE_COLUMNS,
+        *SOURCE_COLUMNS,
         SOURCE_TARGET_COLUMN,
     ]
     return pa.Table.from_arrays(arrays, names=names)
@@ -64,10 +64,10 @@ def make_source(
 def test_dataset_has_24_features_and_a_next_hour_target():
     build = build_training_dataset(make_source())
 
-    assert len(FEATURE_COLUMNS) == 24
+    assert len(STORED_COLUMNS) == 24
     assert build.table.column_names == [
         "timestamp_utc",
-        *FEATURE_COLUMNS,
+        *STORED_COLUMNS,
         TARGET_COLUMN,
     ]
     assert build.table.num_columns == 26
@@ -136,22 +136,22 @@ def test_future_source_changes_do_not_affect_earlier_features():
     cut = 90
     future = make_source(rows=ROWS)
     changed: dict[str, list[float | None]] = {
-        name: future[name].to_pylist() for name in RAW_FEATURE_COLUMNS
+        name: future[name].to_pylist() for name in SOURCE_COLUMNS
     }
-    for name in RAW_FEATURE_COLUMNS:
+    for name in SOURCE_COLUMNS:
         for index in range(cut, ROWS):
             changed[name][index] = changed[name][index] * 0 + 1.0
     changed_arrays = [
         future["timestamp_utc"],
         *(
             pa.array(changed[name], type=pa.float32())
-            for name in RAW_FEATURE_COLUMNS
+            for name in SOURCE_COLUMNS
         ),
         future[SOURCE_TARGET_COLUMN],
     ]
     changed_source = pa.Table.from_arrays(
         changed_arrays,
-        names=["timestamp_utc", *RAW_FEATURE_COLUMNS, SOURCE_TARGET_COLUMN],
+        names=["timestamp_utc", *SOURCE_COLUMNS, SOURCE_TARGET_COLUMN],
     )
 
     full = build_training_dataset(source).table
@@ -169,7 +169,7 @@ def test_future_source_changes_do_not_affect_earlier_features():
     }
     assert full_rows.keys() == modified_rows.keys()
     for timestamp, row in full_rows.items():
-        for name in FEATURE_COLUMNS:
+        for name in STORED_COLUMNS:
             assert row[name] == modified_rows[timestamp][name]
 
 

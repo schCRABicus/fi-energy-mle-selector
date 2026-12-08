@@ -35,7 +35,7 @@ guides below go deeper by pipeline phase.
 │       │   │   └── data/     # Committed 1-day Parquet snapshots for offline runs
 │       │   └── energy_charts/ # Energy-Charts client and Nord Pool spot-price fetcher
 │       │       └── data/     # Committed 1-day Parquet snapshots for offline runs
-│       ├── features/         # Phase 2 feature engineering (schema, catalog, groups, tiers, 24-feature dataset)
+│       ├── features/         # Phase 2 feature engineering (shared specs, computations, catalog, tiers, 24-feature dataset)
 │       ├── training/         # Phase 3 splits, scaling, baseline and heteroscedastic networks
 │       ├── profiles/         # Standard Finnish household hourly load profiles
 │       ├── contracts/        # Offer domain model, sahkonhinta.fi adapter, annual cost calculators

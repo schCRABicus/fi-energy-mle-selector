@@ -2,21 +2,26 @@
 
 from __future__ import annotations
 
-from fi_energy.features.schema import select_specs
-from fi_energy.features.tier import FeatureTier
+from fi_energy.features.models import FeatureTier
+from fi_energy.features.specs import (
+    CONSUMPTION_MW_SPEC,
+    COS_HOUR_SPEC,
+    HELSINKI_TEMPERATURE_C_SPEC,
+    IS_WEEKEND_SPEC,
+    SIN_HOUR_SPEC,
+    WIND_MW_SPEC,
+)
 
 __all__ = ["BASIC_FEATURE_COLUMNS", "BASIC_SPECS", "BASIC_TIER"]
 
-_BASIC_NAMES = (
-    "wind_mw",
-    "consumption_mw",
-    "helsinki_temperature_c",
-    "sin_hour",
-    "cos_hour",
-    "is_weekend",
+BASIC_SPECS = (
+    WIND_MW_SPEC,
+    CONSUMPTION_MW_SPEC,
+    HELSINKI_TEMPERATURE_C_SPEC,
+    SIN_HOUR_SPEC,
+    COS_HOUR_SPEC,
+    IS_WEEKEND_SPEC,
 )
-
-BASIC_SPECS = select_specs(*_BASIC_NAMES)
 """The six specs used by the basic tier, in model input order."""
 
 BASIC_FEATURE_COLUMNS = tuple(spec.name for spec in BASIC_SPECS)

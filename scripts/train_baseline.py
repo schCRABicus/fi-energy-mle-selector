@@ -16,7 +16,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from fi_energy.datasets.alignment import TIMESTAMP_COLUMN
-from fi_energy.features import FEATURE_COLUMNS, TARGET_COLUMN
+from fi_energy.features import STORED_COLUMNS, TARGET_COLUMN
 from fi_energy.training import (
     DEFAULT_SPLIT,
     MLPConfig,
@@ -161,7 +161,7 @@ def main() -> int:
 
     missing = [
         name
-        for name in (TIMESTAMP_COLUMN, *FEATURE_COLUMNS, TARGET_COLUMN)
+        for name in (TIMESTAMP_COLUMN, *STORED_COLUMNS, TARGET_COLUMN)
         if name not in dataset.column_names
     ]
     if missing:
@@ -189,7 +189,7 @@ def main() -> int:
                 training,
                 validation,
                 config=fold_config,
-                feature_columns=FEATURE_COLUMNS,
+                feature_columns=STORED_COLUMNS,
                 target_column=TARGET_COLUMN,
             )
             metrics = fitted.evaluate(validation)
